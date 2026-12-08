@@ -1,5 +1,13 @@
 # 模块开发基线 · 单仓多模块
 
+**真源是仓库**：`github.com/dioedh/magisk-module-baseline`（私有）。本地目录只是 clone 副本，删了、换机器都能 clone 回来。
+
+```powershell
+git clone https://github.com/dioedh/magisk-module-baseline.git "D:\工作流目录\模块开发基线"
+```
+
+规矩：**开工前 `git pull`，收工跑 `.\sync.ps1`**。不推就等于没存。
+
 一个私有仓库管所有模块。`模块基线\` 是骨架（复制它），`modules\` 是实际模块，每个模块一个子目录，各自独立版本号。
 
 ## 结构
