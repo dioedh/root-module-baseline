@@ -1,15 +1,22 @@
 ﻿# 模块基线 · 一键打包
 # 用法: .\build.ps1            自动递增版本后打包
 #       .\build.ps1 -NoBump    不改版本，原样打包
-param([switch]$NoBump)
+param([switch]$NoBump, [string]$Root)
 
 $ErrorActionPreference = 'Stop'
-$Root = $PSScriptRoot
+if (-not $Root) { $Root = $PSScriptRoot }
+$Root = (Resolve-Path -LiteralPath $Root).Path
 $DistDir = Join-Path $Root 'dist'
 
 # ---- 1. 静态检查 ----
+# 单仓多模块：模块目录不必自带 tools\check.ps1，找不到时自动回退到仓库根共享的
+# 模块基线\tools\check.ps1。检查规则只维护一份，改一次对所有模块生效。
 $check = Join-Path $Root 'tools\check.ps1'
-if (-not (Test-Path -LiteralPath $check)) { throw "缺少 tools\check.ps1" }
+if (-not (Test-Path -LiteralPath $check)) {
+    $shared = Join-Path $Root '..\..\模块基线\tools\check.ps1'
+    if (Test-Path -LiteralPath $shared) { $check = (Resolve-Path -LiteralPath $shared).Path }
+}
+if (-not (Test-Path -LiteralPath $check)) { throw '缺少 tools\check.ps1（模块内与仓库共享路径均未找到）' }
 & $check -Root $Root
 if ($LASTEXITCODE -ne 0) { throw '静态检查未通过，已中止打包。' }
 
@@ -60,7 +67,7 @@ $zipPath = Join-Path $DistDir ("{0}-{1}.zip" -f $id, $ver)
 if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
 
 $excludeNames = @('build.ps1', 'install.zip', 'README.md', 'changelog.md', 'update.json', '.gitattributes', '.gitignore')
-$excludeDirs = @('dist', 'tools', '.git')
+$excludeDirs = @('dist', 'tools', '.git', 'src')
 
 $files = Get-ChildItem -LiteralPath $Root -Recurse -File | Sort-Object FullName
 $fs = [IO.File]::Open($zipPath, [IO.FileMode]::Create)
