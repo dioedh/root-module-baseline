@@ -1,4 +1,4 @@
-﻿# 模块基线 · 打包前静态检查
+# 模块基线 · 打包前静态检查
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -58,20 +58,36 @@ if (-not (Test-Path -LiteralPath $propPath)) {
     }
 }
 
-# 2) 安装器
-foreach ($f in @('META-INF\com\google\android\update-binary', 'META-INF\com\google\android\updater-script')) {
-    if (Test-Path -LiteralPath (Join-Path $Root $f)) { Add-Result 'OK' "安装器文件存在: $f" }
-    else { Add-Result 'FAIL' "缺少安装器文件: $f" }
+# 2) 安装器：两种合法模式，不能一律按 MMT 判
+#    - MMT 模式：自带 META-INF/update-binary + updater-script，customize.sh 挂 functions.sh
+#    - Magisk 原生模式：只有 customize.sh，安装器由 Magisk 自身注入（官方支持）
+#    旧实现只认 MMT，导致所有原生模块常红 3 项，真正的缺陷反而被淹掉。
+$ub = Test-Path -LiteralPath (Join-Path $Root 'META-INF\com\google\android\update-binary')
+$us = Test-Path -LiteralPath (Join-Path $Root 'META-INF\com\google\android\updater-script')
+$custom = Join-Path $Root 'customize.sh'
+$hasCustom = Test-Path -LiteralPath $custom
+$mmtMode = $ub -and $us -and $hasCustom
+
+if ($mmtMode) {
+    Add-Result 'OK' 'MMT 模式：安装器与 customize.sh 齐备'
+} elseif ($hasCustom) {
+    Add-Result 'OK' 'Magisk 原生模式：靠 customize.sh 安装，无需 META-INF（由 Magisk 注入）'
+} else {
+    Add-Result 'FAIL' '既无 META-INF 安装器，也无 customize.sh，无法安装'
 }
 
-# 3) customize.sh
-$custom = Join-Path $Root 'customize.sh'
-if (-not (Test-Path -LiteralPath $custom)) {
+# 3) customize.sh 与 functions.sh 挂载：只有 MMT 模式强制要求
+if (-not $hasCustom) {
     Add-Result 'FAIL' 'customize.sh 不存在'
 } else {
     $txt = Get-Content -LiteralPath $custom -Raw
-    if ($txt -match 'functions\.sh') { Add-Result 'OK' 'customize.sh 已挂载 common/functions.sh' }
-    else { Add-Result 'FAIL' 'customize.sh 末尾缺少 functions.sh 挂载，安装会失败' }
+    if ($txt -match 'functions\.sh') {
+        Add-Result 'OK' 'customize.sh 已挂载 common/functions.sh'
+    } elseif ($mmtMode) {
+        Add-Result 'FAIL' 'MMT 模式下 customize.sh 末尾缺少 functions.sh 挂载，安装会失败'
+    } else {
+        Add-Result 'OK' '原生模式：customize.sh 自带逻辑，无需 functions.sh'
+    }
 }
 
 # 4) 换行符 / BOM（Windows 上最容易踩的坑）

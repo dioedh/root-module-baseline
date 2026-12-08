@@ -1,4 +1,4 @@
-﻿# 批量打包 modules\ 下所有模块
+# 批量打包 modules\ 下所有模块
 # 用法: .\build-all.ps1 [-NoBump]
 param([switch]$NoBump)
 
