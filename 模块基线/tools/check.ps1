@@ -1,4 +1,4 @@
-# 模块基线 · 打包前静态检查
+﻿# 模块基线 · 打包前静态检查
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -58,18 +58,23 @@ if (-not (Test-Path -LiteralPath $propPath)) {
     }
 }
 
-# 2) 安装器：两种合法模式，不能一律按 MMT 判
-#    - MMT 模式：自带 META-INF/update-binary + updater-script，customize.sh 挂 functions.sh
+# 2) 安装器：三种合法模式，不能一律按 MMT 判
+#    - MMT 模式：自带 META-INF/update-binary + updater-script + common/functions.sh，customize.sh 挂 functions.sh
+#    - 极简模式：自带 META-INF/update-binary（自己调 install_module）+ updater-script + customize.sh，无 common/
 #    - Magisk 原生模式：只有 customize.sh，安装器由 Magisk 自身注入（官方支持）
-#    旧实现只认 MMT，导致所有原生模块常红 3 项，真正的缺陷反而被淹掉。
+#    旧实现只认 MMT，导致原生模块与极简自写安装器的模块常红，真正的缺陷反而被淹掉。
 $ub = Test-Path -LiteralPath (Join-Path $Root 'META-INF\com\google\android\update-binary')
 $us = Test-Path -LiteralPath (Join-Path $Root 'META-INF\com\google\android\updater-script')
 $custom = Join-Path $Root 'customize.sh'
 $hasCustom = Test-Path -LiteralPath $custom
-$mmtMode = $ub -and $us -and $hasCustom
+$hasFunctions = Test-Path -LiteralPath (Join-Path $Root 'common\functions.sh')
+$mmtMode = $ub -and $us -and $hasCustom -and $hasFunctions
+$minimalMode = $ub -and $us -and $hasCustom -and (-not $hasFunctions)
 
 if ($mmtMode) {
-    Add-Result 'OK' 'MMT 模式：安装器与 customize.sh 齐备'
+    Add-Result 'OK' 'MMT 模式：安装器、customize.sh 与 common/functions.sh 齐备'
+} elseif ($minimalMode) {
+    Add-Result 'OK' '极简安装器模式：自带 update-binary 直接调 install_module，无需 common/'
 } elseif ($hasCustom) {
     Add-Result 'OK' 'Magisk 原生模式：靠 customize.sh 安装，无需 META-INF（由 Magisk 注入）'
 } else {
@@ -81,12 +86,14 @@ if (-not $hasCustom) {
     Add-Result 'FAIL' 'customize.sh 不存在'
 } else {
     $txt = Get-Content -LiteralPath $custom -Raw
-    if ($txt -match 'functions\.sh') {
-        Add-Result 'OK' 'customize.sh 已挂载 common/functions.sh'
-    } elseif ($mmtMode) {
-        Add-Result 'FAIL' 'MMT 模式下 customize.sh 末尾缺少 functions.sh 挂载，安装会失败'
+    if ($mmtMode) {
+        if ($txt -match 'functions\.sh') {
+            Add-Result 'OK' 'customize.sh 已挂载 common/functions.sh'
+        } else {
+            Add-Result 'FAIL' 'MMT 模式下 customize.sh 末尾缺少 functions.sh 挂载，安装会失败'
+        }
     } else {
-        Add-Result 'OK' '原生模式：customize.sh 自带逻辑，无需 functions.sh'
+        Add-Result 'OK' '非 MMT 模式：customize.sh 自带逻辑，无需 functions.sh'
     }
 }
 

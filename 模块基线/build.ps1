@@ -1,4 +1,4 @@
-# 模块基线 · 一键打包
+﻿# 模块基线 · 一键打包
 # 用法: .\build.ps1            自动递增版本后打包
 #       .\build.ps1 -NoBump    不改版本，原样打包
 param([switch]$NoBump)
