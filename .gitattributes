@@ -1,0 +1,8 @@
+# 仓库级换行策略：shell 脚本一律 LF，避免 Windows 检出后变成 CRLF
+* text=auto
+*.sh text eol=lf
+*.prop text eol=lf
+*.md text eol=lf
+*.ps1 text eol=crlf
+META-INF/com/google/android/update-binary -text
+META-INF/com/google/android/updater-script -text

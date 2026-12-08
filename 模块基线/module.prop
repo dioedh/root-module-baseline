@@ -1,0 +1,6 @@
+id=modbaseline
+name=模块基线
+version=1.0.0
+versionCode=1
+author=作者
+description=模块开发基线（MMT-Extended v3.7 骨架），仅含结构，不含业务逻辑。

@@ -1,0 +1,62 @@
+# 模块基线
+
+基于 **MMT-Extended v3.7** 的模块骨架，只解决"结构正确"，不含任何业务逻辑。
+上游原样副本在 `..\_上游参考\MMT-Extended`，需要查 Wiki 用法时看那边。
+
+## 目录说明
+
+```
+模块基线/
+├─ META-INF/com/google/android/   安装器（update-binary / updater-script），别动
+├─ common/functions.sh            MMT 核心逻辑（安装/挂载/权限/卸载回收），别动
+├─ customize.sh                   安装期配置：REPLACE 列表、MINAPI、set_permissions()
+├─ module.prop                    模块身份：id/name/version/versionCode/author/description
+├─ uninstall.sh                   卸载时回收文件，别动
+├─ system/                        要覆盖到 /system 的文件（systemless）
+├─ zygisk/                        Zygisk 模块文件（不用就留 placeholder）
+├─ build.ps1                      一键打包
+└─ tools/check.ps1                打包前静态检查
+```
+
+## 新建一个模块
+
+1. 整份 `模块基线` 复制一份，目录名改成模块名；
+2. 改 `module.prop`（`id` 必须小写、无空格）；
+3. 业务脚本直接放模块根目录，Magisk/KSU 会自动执行：
+   - `post-fs-data.sh`：开机早期，/data 已挂载，阻塞启动，别放耗时操作
+   - `service.sh`：late_start，适合起常驻进程
+   - `boot-completed.sh`：开机完成后再跑
+4. 要覆盖系统文件就放 `system/` 下对应路径；
+5. 跑 `.\build.ps1`，产物在 `dist\`。
+
+## 打包
+
+```powershell
+.\build.ps1            # 自动 versionCode +1、version 末段 +1（超 9 进位）
+.\build.ps1 -NoBump    # 版本不变，只重打包
+```
+
+打包时会自动：
+- 先跑 `tools\check.ps1`，失败直接中止；
+- 按 Unix 权限写 zip（`*.sh` 与安装器 0755，其余 0644），避免刷入后脚本不可执行；
+- 排除 `dist/`、`tools/`、`build.ps1`、`README.md` 等非模块文件。
+
+## 检查项
+
+| 检查 | 说明 |
+|---|---|
+| module.prop 字段 | id/name/version/versionCode/author/description 缺一即失败 |
+| id 格式 | 必须 `^[a-z][a-z0-9._-]*$` |
+| version 分段 | 每段只能一位数字，超 9 必须进位 |
+| 安装器 | `update-binary`、`updater-script` 必须存在 |
+| customize.sh | 末尾必须挂 `common/functions.sh` |
+| 换行符 | 任何 `.sh` 出现 CRLF 直接失败（Windows 最常见的坑） |
+| BOM | `.sh` 带 UTF-8 BOM 直接失败 |
+| updateJson | 存在则警告，确认指向自己的更新源 |
+
+## 约定
+
+- 不加 WebUI（`webroot/` 不放），需要页面时再单独加；
+- 入口走 Magisk/KSU 的「操作」按钮时，放 `action.sh` 打开本地页面；
+- 代码改动一律在原有脚本上重构，不打补丁；
+- 打包前必须静态检查通过，装完必须实机复测。
