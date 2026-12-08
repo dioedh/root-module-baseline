@@ -1,4 +1,4 @@
-# 模块基线 · 打包前静态检查
+﻿# 模块基线 · 打包前静态检查
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -37,7 +37,11 @@ if (-not (Test-Path -LiteralPath $propPath)) {
         else { Add-Result 'FAIL' "id 必须小写、无空格、仅 a-z0-9._- : $($prop['id'])" }
     }
     if ($prop.ContainsKey('version')) {
-        $segs = $prop['version'] -split '\.'
+        # 允许可选的 v 前缀：v2.6.3 与 2.6.3 都算合规。Magisk 生态普遍带 v，
+        # 强行要求裸数字会让所有历史模块在检查里常红，反而盖住真正的问题。
+        # 每段仍只允许一位数字（超 9 进位），这是硬规则。
+        $verText = $prop['version'] -replace '^v', ''
+        $segs = $verText -split '\.'
         $bad = @($segs | Where-Object { $_ -notmatch '^\d$' })
         if ($bad.Count -eq 0) { Add-Result 'OK' "version 分段合规: $($prop['version'])" }
         else { Add-Result 'FAIL' "version 每段只能一位数字(0-9)，超 9 需进位: $($prop['version'])" }
