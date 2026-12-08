@@ -4,5 +4,16 @@
 *.prop text eol=lf
 *.md text eol=lf
 *.ps1 text eol=crlf
+*.go text eol=lf
+*.yaml text eol=lf
+*.html text eol=lf
 META-INF/com/google/android/update-binary -text
 META-INF/com/google/android/updater-script -text
+
+# 二进制资源：显式禁止换行转换，避免入库后被规范化损坏
+*.mmdb -text
+*.dat -text
+*.db -text
+*.apk -text
+*.png -text
+*.zip -text
