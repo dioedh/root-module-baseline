@@ -71,7 +71,7 @@ if (-not (Test-Path -LiteralPath $DistDir)) { New-Item -ItemType Directory -Path
 $zipPath = Join-Path $DistDir ("{0}-{1}.zip" -f $id, $ver)
 if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
 
-$excludeNames = @('build.ps1', 'install.zip', 'README.md', 'changelog.md', 'update.json', '.gitattributes', '.gitignore')
+$excludeNames = @('build.ps1', 'install.zip', 'README.md', 'changelog.md', 'update.json', '.gitattributes', '.gitignore', 'placeholder')
 $excludeDirs = @('dist', 'tools', '.git', 'src')
 
 $files = Get-ChildItem -LiteralPath $Root -Recurse -File | Sort-Object FullName
@@ -126,6 +126,7 @@ try {
     $bs = $bi.Open()
     $bs.Write($ib, 0, $ib.Length)
     $bs.Dispose()
+    $count++
 } finally {
     $zip.Dispose()
     $fs.Dispose()
