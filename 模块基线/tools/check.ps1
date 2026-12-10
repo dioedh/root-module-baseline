@@ -5,6 +5,9 @@ param([string]$Root = '')
 if ([string]::IsNullOrWhiteSpace($Root)) {
     $Root = Split-Path -Parent $PSScriptRoot
 }
+# 统一成绝对路径：下面 id 唯一性检查要拿 FullName 与 $Root 比较，
+# 传相对路径时永远不相等，会把自己的 module.prop 当成"别的模块"重复计数。
+$Root = (Resolve-Path -LiteralPath $Root).Path
 
 $script:fail = 0
 $script:warn = 0
@@ -251,7 +254,55 @@ if ($hasWebroot -and -not $hasAction) {
     }
 }
 
-# 12) 输出
+# 12) 生命周期脚本不许自己声明 MODPATH / MODDIR / MODID
+#    MMT 在安装与运行阶段会把这三个变量注入脚本环境，脚本里自己赋值会顶掉注入值：
+#    轻则 uninstall.sh 删错目录，重则 post-fs-data 往错误路径写文件，而且不报错。
+# 12) 生命周期脚本里的 MODPATH / MODDIR / MODID
+#    MMT 在安装与运行阶段会把这三个变量注入脚本环境。自己再赋值分两种：
+#      - 写成 `${0%/*}` 这类从脚本路径推导的：结果通常与注入值相同，能跑，但没必要，只提示；
+#      - 写成 /data/adb/modules/xxx 这类硬编码绝对路径：模块一旦被改名或装到别处就指向空目录，
+#        删文件、写配置全落空，而且不报错，这种直接判失败。
+$lifecycle = @('post-fs-data.sh', 'service.sh', 'boot-completed.sh', 'uninstall.sh', 'action.sh')
+$sec12 = 0
+foreach ($n in $lifecycle) {
+    $p = Join-Path $Root $n
+    if (-not (Test-Path -LiteralPath $p)) { continue }
+    $idx = 0
+    foreach ($line in (Get-Content -LiteralPath $p -Encoding UTF8)) {
+        $idx++
+        if ($line -match '^\s*(?:export\s+)?(MODPATH|MODDIR|MODID)\s*=\s*(.+?)\s*$') {
+            $sec12++
+            $varName = $Matches[1]
+            $varVal = $Matches[2]
+            if ($varVal -match '\$\{?0') {
+                Add-Result 'WARN' ("{0} 第 {1} 行自己给 {2} 赋值，MMT 已注入，直接用注入值即可" -f $n, $idx, $varName)
+            } else {
+                Add-Result 'FAIL' ("{0} 第 {1} 行把 {2} 写死成 {3}，模块改名或换装载位置后必然指错目录" -f $n, $idx, $varName, $varVal)
+            }
+        }
+    }
+}
+if ($sec12 -eq 0) { Add-Result 'OK' '生命周期脚本未自行声明 MODPATH/MODDIR/MODID' }
+
+# 13) post-fs-data 阶段不许阻塞
+#    这个阶段 Magisk 要等脚本返回才继续后面的挂载，超过约 10 秒会明显拖慢开机，
+#    严重时被判为启动超时。sleep 是最常见的写法，先拦这一种。
+$pfd = Join-Path $Root 'post-fs-data.sh'
+if (Test-Path -LiteralPath $pfd) {
+    $sleepHits = @()
+    $idx = 0
+    foreach ($line in (Get-Content -LiteralPath $pfd -Encoding UTF8)) {
+        $idx++
+        if ($line -match '^\s*[^#]*\bsleep\b') { $sleepHits += $idx }
+    }
+    if ($sleepHits.Count -gt 0) {
+        Add-Result 'WARN' ("post-fs-data.sh 有 sleep（第 " + ($sleepHits -join ', ') + " 行），此阶段阻塞上限约 10 秒，耗时逻辑应放 service.sh")
+    } else {
+        Add-Result 'OK' 'post-fs-data.sh 无 sleep 阻塞'
+    }
+}
+
+# 14) 输出
 $out | ForEach-Object { Write-Output $_ }
 Write-Output ("--- 检查结束: {0} 项失败, {1} 项警告 ---" -f $script:fail, $script:warn)
 if ($script:fail -gt 0) { exit 1 } else { exit 0 }

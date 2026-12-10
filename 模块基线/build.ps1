@@ -71,8 +71,11 @@ if (-not (Test-Path -LiteralPath $DistDir)) { New-Item -ItemType Directory -Path
 $zipPath = Join-Path $DistDir ("{0}-{1}.zip" -f $id, $ver)
 if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
 
-$excludeNames = @('build.ps1', 'install.zip', 'README.md', 'changelog.md', 'update.json', '.gitattributes', '.gitignore', 'placeholder')
+# 排除按"规则"来，不靠文件名清单：清单法漏一个名字，那个文件就会跟着包上手机。
+# 加一个 install-adb.ps1 就得回来补一行，漏掉的代价是开发脚本被发到用户设备上执行。
+$excludeNames = @('install.zip', 'update.json', '.gitattributes', '.gitignore', 'placeholder')
 $excludeDirs = @('dist', 'tools', '.git', 'src')
+$excludeExt = @('.ps1', '.md')   # 开发侧脚本与文档，一律不进包
 
 $files = Get-ChildItem -LiteralPath $Root -Recurse -File | Sort-Object FullName
 $fs = [IO.File]::Open($zipPath, [IO.FileMode]::Create)
@@ -85,6 +88,7 @@ try {
         $skip = $false
         foreach ($d in $excludeDirs) { if ($seg -contains $d) { $skip = $true } }
         foreach ($n in $excludeNames) { if ($seg[-1] -eq $n) { $skip = $true } }
+        if ($excludeExt -contains $f.Extension.ToLower()) { $skip = $true }
         if ($skip) { continue }
 
         $isExec = ($rel -match '\.sh$') -or ($rel -match 'META-INF/com/google/android/(update-binary|updater-script)')
@@ -110,6 +114,9 @@ try {
         $c = & git -C $Root rev-parse --short HEAD 2>&1
         if ($LASTEXITCODE -eq 0 -and $c) { $commit = (($c | Out-String).Trim() -split "`n")[0] }
     } catch { }
+    # 脚本没显式 exit 时，PowerShell 会把最后一条外部命令的退出码带出去。
+    # git 在非仓库目录会返回 128，调用方（build-all.ps1、CI）会误判成打包失败。
+    $global:LASTEXITCODE = 0
     $ErrorActionPreference = $oldEap
 
     $infoLines = @(

@@ -52,7 +52,9 @@ Add-Result 'OK' "身份: $modId  $modVer  versionCode $modCode"
 
 # ---- 2. update.json 与 module.prop 一致性 ----
 # 历史上这里漂移过：包升了版本，update.json 没跟，用户端永远收不到更新。
+# 这里只比 version/versionCode/zipUrl；sha256 与包大小要等包定位后再核，见第 5 段。
 $ujPath = Join-Path $Module 'update.json'
+$uj = $null
 if (Test-Path -LiteralPath $ujPath) {
     try {
         $uj = Get-Content -LiteralPath $ujPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -71,12 +73,13 @@ if (Test-Path -LiteralPath $ujPath) {
         }
     } catch {
         Add-Result 'FAIL' "update.json 解析失败: $($_.Exception.Message)"
+        $uj = $null
     }
 } else {
     Add-Result 'OK' '无 update.json（不走在线更新，跳过一致性检查）'
 }
 
-# ---- 3. 主页文案不含版本号 ----
+# ---- 3. 主页文案不含版本号 + 首屏长度 ----
 $readmePath = Join-Path $Module 'README.md'
 if (Test-Path -LiteralPath $readmePath) {
     $readmeTxt = Get-Content -LiteralPath $readmePath -Raw -Encoding UTF8
@@ -87,6 +90,21 @@ if (Test-Path -LiteralPath $readmePath) {
         Add-Result 'FAIL' "README 出现版本号 $bareVer（第 $lineNo 行），主页只写功能不写版本"
     } else {
         Add-Result 'OK' 'README 未含版本号'
+    }
+
+    # 首屏 = 第一个二级标题之前的正文。模块管理器卡片只显示开头几行，
+    # 首屏写长了后面全被截断，等于没写。阈值放宽到 8 行，只提示不判死。
+    $headLines = New-Object System.Collections.Generic.List[string]
+    foreach ($line in ($readmeTxt -split "`n")) {
+        if ($line -match '^\s*##\s') { break }
+        if ($line -match '^\s*#\s') { continue }
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        $headLines.Add($line.Trim())
+    }
+    if ($headLines.Count -gt 8) {
+        Add-Result 'WARN' ("README 首屏 " + $headLines.Count + " 行，规范是 4–5 行，长内容收进折叠区")
+    } else {
+        Add-Result 'OK' "README 首屏 $($headLines.Count) 行"
     }
 } else {
     Add-Result 'WARN' '没有 README.md，发布页没有主页内容'
@@ -99,7 +117,7 @@ $distDir = Join-Path $Module 'dist'
 $expectNames = @("$modId-$modVer.zip", "$modId-$bareVer.zip") | Select-Object -Unique
 $zips = @()
 if (Test-Path -LiteralPath $distDir) {
-    $zips = @(Get-ChildItem -LiteralPath $distDir -Filter *.zip -File)
+    $zips = @(Get-ChildItem -LiteralPath $distDir -Filter *.zip -File | Where-Object { $_.Name -notlike '*.sha256' })
 }
 
 $targetZip = $null
@@ -118,18 +136,71 @@ if ($zips.Count -eq 0) {
     }
 }
 
-# ---- 5. 包内不许有运行数据与测试脚本 ----
-# 订阅、节点、健康快照、令牌一旦随包发出去，等于公开自己的线路。
+# ---- 5. 完整性：.sha256 与 update.json 的 sha256 / 包大小 ----
+# 用户端装包前会按 .sha256 校验，本地若与包不匹配，等于发一个必然校验失败的包。
+# update.json 里的 sha256/zipSize 是模块管理器判断"要不要更新"的依据，错了就不推更新。
+if ($targetZip) {
+    $localSha = (Get-FileHash -LiteralPath $targetZip.FullName -Algorithm SHA256).Hash.ToLower()
+
+    $shaFile = "$($targetZip.FullName).sha256"
+    if (-not (Test-Path -LiteralPath $shaFile)) {
+        Add-Result 'FAIL' "缺少完整性文件 $([IO.Path]::GetFileName($shaFile))，build.ps1 应一并产出"
+    } else {
+        $shaTxt = (Get-Content -LiteralPath $shaFile -Raw).Trim()
+        $shaVal = ($shaTxt -split '\s+')[0].ToLower()
+        if ($shaVal -notmatch '^[0-9a-f]{64}$') {
+            Add-Result 'FAIL' "$([IO.Path]::GetFileName($shaFile)) 内容不是合法 SHA256：$shaTxt"
+        } elseif ($shaVal -ne $localSha) {
+            Add-Result 'FAIL' "$([IO.Path]::GetFileName($shaFile)) 与包不匹配（文件=$($shaVal.Substring(0,12))… / 实际=$($localSha.Substring(0,12))…）"
+        } else {
+            Add-Result 'OK' ".sha256 与包一致"
+        }
+    }
+
+    if ($uj) {
+        $hasSha = $uj.PSObject.Properties.Name -contains 'sha256'
+        $hasSize = $uj.PSObject.Properties.Name -contains 'zipSize'
+        if (-not $hasSha -and -not $hasSize) {
+            Add-Result 'OK' 'update.json 未带 sha256/zipSize 字段'
+        } else {
+            if ($hasSha) {
+                if ("$($uj.sha256)".ToLower() -ne $localSha) {
+                    Add-Result 'FAIL' "update.json 的 sha256 与本地包不一致（update.json=$("$($uj.sha256)".Substring(0,[Math]::Min(12,"$($uj.sha256)".Length)))… / 实际=$($localSha.Substring(0,12))…）"
+                } else {
+                    Add-Result 'OK' 'update.json 的 sha256 与包一致'
+                }
+            }
+            if ($hasSize) {
+                if ("$($uj.zipSize)" -ne "$($targetZip.Length)") {
+                    Add-Result 'FAIL' "update.json 的 zipSize 与包不一致（update.json=$($uj.zipSize) / 实际=$($targetZip.Length)）"
+                } else {
+                    Add-Result 'OK' 'update.json 的 zipSize 与包一致'
+                }
+            }
+        }
+    }
+}
+
+# ---- 6. 包体检查 ----
+# 包内每个 .sh 都会落到手机上执行；运行数据与凭证一旦随包发出去，等于公开自己的线路。
 if ($targetZip) {
     try {
         Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
         $zipObj = [System.IO.Compression.ZipFile]::OpenRead($targetZip.FullName)
         try {
             $names = @($zipObj.Entries | ForEach-Object { $_.FullName })
+            # 权限位只在 Unix 侧打出来的包里有值；Windows 打的包这块通常是 0，
+            # 所以下面只在"有值且不对"时提示，避免满屏误报。
+            $permMap = @{}
+            foreach ($e in $zipObj.Entries) {
+                if ($e.Name -eq '') { continue }
+                $permMap[$e.FullName] = ($e.ExternalAttributes -shr 16) -band 0x1FF
+            }
         } finally {
             $zipObj.Dispose()
         }
 
+        # 6.1 运行数据 / 凭证
         $sensitive = @($names | Where-Object {
             $_ -match '(?i)(^|/)(subs|pools|health|store|subs\.bak)\.json$' -or
             $_ -match '(?i)^snap/' -or
@@ -144,6 +215,7 @@ if ($targetZip) {
             Add-Result 'OK' '包内无订阅/节点/令牌类文件'
         }
 
+        # 6.2 测试 / 热更脚本
         $testScripts = @($names | Where-Object {
             $_ -match '(?i)(^|/)(test|tests|debug|hotload|pack)[-_.]?[^/]*\.(sh|ps1|py)$'
         })
@@ -152,12 +224,168 @@ if ($targetZip) {
         } else {
             Add-Result 'OK' '包内无测试/热更脚本'
         }
+
+        # 6.3 非本体文件（发布规范一.1 的"留/不留"清单）
+        #    只拦明确不该进包的目录与脚本：tools/、dist/、.git、任意 .ps1、任意 .md。
+        #    这些留在包里不报错，但会把检查脚本、构建脚本、文档一起发出去。
+        $forbidden = @()
+        foreach ($n in $names) {
+            if ($n -match '(?i)(^|/)tools/') { $forbidden += "$n（tools/ 目录）" }
+            elseif ($n -match '(?i)(^|/)dist/') { $forbidden += "$n（dist/ 目录）" }
+            elseif ($n -match '(?i)(^|/)\.git') { $forbidden += "$n（.git 残留）" }
+            elseif ($n -match '(?i)\.ps1$') { $forbidden += "$n（PowerShell 脚本）" }
+            elseif ($n -match '(?i)\.md$') { $forbidden += "$n（Markdown 文档）" }
+            elseif ($n -match '(?i)(^|/)src/') { $forbidden += "$n（源码目录）" }
+        }
+        if ($forbidden.Count -gt 0) {
+            Add-Result 'FAIL' ('包内含非本体文件: ' + (($forbidden | Select-Object -First 8) -join ', ') + $(if ($forbidden.Count -gt 8) { " 等 $($forbidden.Count) 项" } else { '' }))
+        } else {
+            Add-Result 'OK' '包内只有本体文件'
+        }
+
+        # 6.4 build-info.txt：排错时靠它定位是哪个 commit、哪台机器打的包
+        $biName = @($names | Where-Object { $_ -match '(?i)^build-info\.txt$' })
+        if ($biName.Count -eq 0) {
+            Add-Result 'FAIL' '包内缺 build-info.txt（id / 版本 / 打包时间 / 机器名 / commit）'
+        } else {
+            $biTxt = ''
+            try {
+                $zip2 = [System.IO.Compression.ZipFile]::OpenRead($targetZip.FullName)
+                try {
+                    $ent = $zip2.GetEntry($biName[0])
+                    $sr = New-Object System.IO.StreamReader($ent.Open())
+                    $biTxt = $sr.ReadToEnd()
+                    $sr.Dispose()
+                } finally { $zip2.Dispose() }
+            } catch {
+                Add-Result 'WARN' "读不到 build-info.txt 内容: $($_.Exception.Message)"
+            }
+            if ($biTxt) {
+                $biId = if ($biTxt -match '(?im)^\s*id\s*[:=]\s*(\S+)') { $Matches[1] } else { '' }
+                $biVer = if ($biTxt -match '(?im)^\s*(version|版本)\s*[:=]\s*(\S+)') { $Matches[2] } else { '' }
+                $bad = @()
+                if ($biId -and $biId -ne $modId) { $bad += "id=$biId（应为 $modId）" }
+                if ($biVer -and ($biVer -replace '^v','') -ne $bareVer) { $bad += "version=$biVer（应为 $modVer）" }
+                if ($bad.Count -gt 0) {
+                    Add-Result 'FAIL' ('build-info.txt 与 module.prop 不一致: ' + ($bad -join '; '))
+                } else {
+                    Add-Result 'OK' 'build-info.txt 与 module.prop 一致'
+                }
+            }
+        }
+    # 6.5 包内 .sh 权限：Magisk 会按包内权限落盘，丢成 644 时脚本调不起来
+        #     Windows 打的包通常没有权限位（值为 0），那种情况跳过不报。
+        $permBad = @()
+        foreach ($n in $names) {
+            if ($n -notmatch '(?i)\.sh$') { continue }
+            if (-not $permMap.ContainsKey($n)) { continue }
+            $mode = $permMap[$n]
+            if ($mode -eq 0) { continue }
+            if ($mode -ne 0x1ED) { $permBad += ("{0}({1:x3})" -f $n, $mode) }
+        }
+        if ($permBad.Count -gt 0) {
+            Add-Result 'WARN' ('包内 .sh 权限不是 755: ' + (($permBad | Select-Object -First 6) -join ', '))
+        } else {
+            Add-Result 'OK' '包内 .sh 权限未发现异常'
+        }
     } catch {
         Add-Result 'WARN' "无法读取包内容，跳过包体检查: $($_.Exception.Message)"
     }
 }
 
-# ---- 6. 输出 ----
+# ---- 7. 源码凭证扫描 ----
+# 令牌不进任何入库文件。这里扫的是"待发布源码里有没有写死凭证"，
+# 命中即说明这个文件一旦提交就泄露，必须在打包前清掉。
+$credPatterns = @(
+    @{ Pat = 'ghp_[A-Za-z0-9]{20,}'; Desc = 'GitHub PAT' },
+    @{ Pat = 'github_pat_[A-Za-z0-9_]{20,}'; Desc = 'GitHub fine-grained PAT' },
+    @{ Pat = 'sk-[A-Za-z0-9]{20,}'; Desc = 'API Key' },
+    @{ Pat = '-----BEGIN [A-Z ]*PRIVATE KEY-----'; Desc = '私钥' },
+    @{ Pat = '(?i)(token|password|passwd|secret)\s*[:=]\s*["''][A-Za-z0-9_\-\.]{20,}["'']'; Desc = '疑似硬编码口令' }
+)
+$scanFiles = @(Get-ChildItem -LiteralPath $Module -Recurse -File -ErrorAction SilentlyContinue |
+    Where-Object {
+        $_.FullName -notlike '*\dist\*' -and
+        $_.FullName -notlike '*\.git\*' -and
+        $_.Extension -in @('.ps1', '.sh', '.json', '.yaml', '.yml', '.md', '.prop', '.txt', '.js', '.py', '.bat', '.cmd')
+    })
+$credHits = @()
+foreach ($f in $scanFiles) {
+    try { $txt = Get-Content -LiteralPath $f.FullName -Raw -ErrorAction Stop } catch { continue }
+    if ([string]::IsNullOrEmpty($txt)) { continue }
+    foreach ($rule in $credPatterns) {
+        if ($txt -match $rule.Pat) {
+            $credHits += ("{0}（{1}）" -f $f.FullName.Substring($Module.Length + 1), $rule.Desc)
+        }
+    }
+}
+if ($credHits.Count -gt 0) {
+    Add-Result 'FAIL' ('源码里发现疑似凭证: ' + (($credHits | Select-Object -First 6) -join '; '))
+} else {
+    Add-Result 'OK' '源码未发现硬编码凭证'
+}
+
+# .git/config 的 remote URL 带账号密码是最隐蔽的一种泄露：文件本身不入库，但历史里可能有
+$gitCfg = Join-Path $Module '.git\config'
+if (-not (Test-Path -LiteralPath $gitCfg)) { $gitCfg = Join-Path (Split-Path -Path $Module -Parent) '.git\config' }
+if (Test-Path -LiteralPath $gitCfg) {
+    $cfgTxt = Get-Content -LiteralPath $gitCfg -Raw
+    $badUrls = @()
+    foreach ($line in ($cfgTxt -split "`n")) {
+        if ($line -match '^\s*url\s*=\s*(.+)$') {
+            $u = $Matches[1].Trim()
+            if ($u -match '^https?://[^/@\s]+:[^/@\s]+@') { $badUrls += $u }
+        }
+    }
+    if ($badUrls.Count -gt 0) {
+        Add-Result 'FAIL' ('remote URL 内嵌凭据: ' + ($badUrls -join ', '))
+    } else {
+        Add-Result 'OK' 'remote URL 未内嵌凭据'
+    }
+}
+
+# ---- 8. 提交信息格式 ----
+# 统一成 `<模块名>: 说明`，翻历史时能一眼看出改动属于哪个模块。
+# 仓库里多人多模块并行，格式乱了以后查改动成本会很高；只提示，不拦发布。
+try {
+    $msg = (git -C $Module log -1 --pretty=%s 2>$null)
+    if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($msg)) {
+        if ($msg -match '^[A-Za-z0-9._-]+[:：]\s*\S') {
+            Add-Result 'OK' "提交信息格式: $msg"
+        } else {
+            Add-Result 'WARN' "提交信息不是 `<模块名>: 说明` 格式: $msg"
+        }
+    }
+} catch {
+    Add-Result 'WARN' "取不到 git 提交信息: $($_.Exception.Message)"
+}
+
+# ---- 8.5 骨架目录没有被顺手改掉 ----
+# 模块基线\ 是所有新模块的母版。在里面直接改代码跑起来方便，但会污染母版：
+# 下次 new-module.ps1 建出来的模块带着上一次的临时改动。母版的问题要在母版外复现、修完再回收。
+try {
+    $repoRoot = ''
+    if (Test-Path -LiteralPath (Join-Path $Module '.git')) { $repoRoot = $Module }
+    else {
+        $top = (git -C $Module rev-parse --show-toplevel 2>$null)
+        if ($LASTEXITCODE -eq 0 -and $top) { $repoRoot = $top.Trim() }
+    }
+    if ($repoRoot) {
+        $skeleton = Join-Path $repoRoot '模块基线'
+        if (Test-Path -LiteralPath $skeleton) {
+            $dirty = @(git -C $repoRoot status --porcelain -- '模块基线' 2>$null)
+            if ($dirty.Count -gt 0) {
+                Add-Result 'WARN' ("骨架目录有未提交改动（{0} 处），确认不是临时调试留下的" -f $dirty.Count)
+            } else {
+                Add-Result 'OK' '骨架目录无未提交改动'
+            }
+        }
+    }
+} catch {
+    Add-Result 'WARN' "无法判断骨架目录状态: $($_.Exception.Message)"
+}
+
+# ---- 9. 输出 ----
 $out | ForEach-Object { Write-Output $_ }
 Write-Output ("--- 检查结束: {0} 项失败, {1} 项警告 ---" -f $script:fail, $script:warn)
 if ($script:fail -gt 0) { exit 1 } else { exit 0 }
