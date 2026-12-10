@@ -63,3 +63,13 @@
 - 入口走 Magisk/KSU 的「操作」按钮时，放 `action.sh` 打开本地页面；
 - 代码改动一律在原有脚本上重构，不打补丁；
 - 打包前必须静态检查通过，装完必须实机复测。
+## 打包不会带进去的东西
+
+- 三个 `placeholder` 不进包：`system/`、`zygisk/`、`common/addon/` 下的占位文件只是为了让空目录能
+  入库。`build.ps1` 按文件名 `placeholder` 排除，所以 `system/placeholder` 不会落到设备的 `/system/` 下。
+- `post-fs-data.sh` / `boot-completed.sh` 用不到就删掉，别留空壳：注释会被
+  `common/functions.sh:265` 的 `sed -i "/^#/d"` 连正文一起清掉（`install_script` 会把 shebang 补回去，
+  所以不会坏，但空脚本每次开机仍会白执行一次）。
+- `changelog.md` 是模块自己的版本记录，**不要保留 MMT 上游那份日志**（Magisk/KSU 支持史属于框架）。
+- 装机：`tools\deploy.ps1` 默认只装到磁盘、下次开机生效；加 `-Start` 会就地跑 `service.sh` 并回读进程，
+  不重启设备。
