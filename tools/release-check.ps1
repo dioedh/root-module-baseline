@@ -288,6 +288,29 @@ if ($targetZip) {
         } else {
             Add-Result 'OK' '包内 .sh 权限未发现异常'
         }
+    # 6.6 整块内容没进包
+        #    这是最贵的一类错：包能装、检查全绿，但模块跑不起来——因为 bin\ 或 system\ 整个目录
+        #    在打包时被排掉了，体积还小得"看起来正常"。判断依据用模块自己的 build.ps1 排除表：
+        #    它声明排除的不算问题，它没声明却又不在包里的，说明打包漏了。
+        $declared = @('dist', 'tools', '.git', 'src')
+        $buildScript = Join-Path $Module 'build.ps1'
+        if (Test-Path -LiteralPath $buildScript) {
+            $bt = Get-Content -LiteralPath $buildScript -Raw -Encoding UTF8
+            if ($bt -match '\$excludeDirs\s*=\s*@\(([^)]*)\)') {
+                $declared = @([regex]::Matches($Matches[1], "'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
+            }
+        }
+        $missingDirs = @()
+        foreach ($d in (Get-ChildItem -LiteralPath $Module -Directory -ErrorAction SilentlyContinue)) {
+            if ($d.Name.StartsWith('.')) { continue }
+            if ($declared -contains $d.Name) { continue }
+            if (-not ($names | Where-Object { $_ -like "$($d.Name)/*" })) { $missingDirs += $d.Name }
+        }
+        if ($missingDirs.Count -gt 0) {
+            Add-Result 'WARN' ('这些目录在模块里存在但包里没有: ' + ($missingDirs -join ', ') + '（确认是打包漏了还是有意排除）')
+        } else {
+            Add-Result 'OK' '模块顶层目录都已进包'
+        }
     } catch {
         Add-Result 'WARN' "无法读取包内容，跳过包体检查: $($_.Exception.Message)"
     }
