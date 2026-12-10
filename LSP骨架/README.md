@@ -1,0 +1,112 @@
+# LSP 骨架
+
+LSPosed 模块的骨架，和 `模块基线\` 并列的第二条骨架线。
+
+两者产物不同、构建链不同、检查点不同，**互不复用**：
+
+| | `模块基线\` | `LSP骨架\` |
+|---|---|---|
+| 产物 | `.zip` | `.apk` |
+| 装法 | Magisk / KernelSU / APatch 安装器 | 普通 APK 安装，在 LSPosed 里启用 |
+| 构建 | 打包脚本 | aapt2 → javac → d8 → zipalign → apksigner |
+| 生效 | 重启或热激活 | 勾作用域后重启目标进程 |
+| 入口 | 生命周期 `.sh` | `META-INF/xposed/java_init.list` |
+
+---
+
+## 用的哪套 API
+
+**Modern Xposed API 102**（官方 `io.github.libxposed:api`），不是老的 XposedBridge 82。
+
+理由：
+
+- LSPosed 官方把 Modern API 定义为 legacy 的重构替代，新能力只在这边：动态申请 scope、跨进程共享、`Invoker` 直接调用、方法去优化、模块与框架双向通信。
+- legacy 的 `de.robv.android.xposed.*` 只保留兼容，不再演进。
+- 本机 LSPosed `v2.2.2 (7958)` 的框架 API 等级实测为 **102**，与 `META-INF/xposed/module.prop` 里的 `minApiVersion` / `targetApiVersion` 完全对齐。
+
+`framework.dex` 里两套 API 是**并存**的，legacy 模块不会被淘汰，但新模块没有理由从 legacy 起步。
+
+### Modern API 的硬边界（框架决定，不是骨架取舍）
+
+- **没有 `XposedHelpers`**。方法要自己 `getDeclaredMethod`，钩子靠 `Hooker.intercept(Chain)` 实现。要便利层就自己引 `libxposed:helper`，骨架刻意不带。
+- **没有资源 hook**。改文案、图标、布局这类资源替换在 Modern API 里做不了，只能 hook 代码逻辑。
+- **模块 App 不再被自己 hook**。原来靠自我 hook 判断"激活状态"的做法失效，要用 service 通信。
+- **必须声明 `minApiVersion` / `targetApiVersion`**，框架按这个决定加不加载。
+
+---
+
+## 目录
+
+```
+LSP骨架/
+├─ AndroidManifest.xml        模块名用 android:label，描述用 android:description
+├─ java/com/baseline/lsp/
+│   └─ MainHook.java          入口类，继承 io.github.libxposed.api.XposedModule
+├─ res/values/strings.xml     模块名与描述
+├─ META-INF/xposed/
+│   ├─ java_init.list         入口类全名，一行一个
+│   ├─ module.prop            minApiVersion / targetApiVersion / staticScope
+│   └─ scope.list             作用域包名，一行一个
+├─ build.ps1                  完整构建链
+├─ deps/                      api aar 与解出的 classes.jar（不入库，首次构建自动下载）
+└─ dist/                      产物 lsp-baseline.apk（不入库）
+```
+
+---
+
+## 构建
+
+```powershell
+cd D:\工作流目录\模块开发基线\LSP骨架
+.\build.ps1            # 完整重建
+.\build.ps1 -Clean     # 先清 build\
+.\build.ps1 -Run       # 构建完直接 adb install
+```
+
+依赖 `D:\AndroidToolchain`（aapt2 / d8 / zipalign / apksigner、JDK 17、android-34 的 android.jar）。用别的路径就加 `-Toolchain`。
+
+首次构建会自动从 Maven Central 拉 `api-102.0.0.aar` 到 `deps\`，解出 `classes.jar` 只用于编译期，**不进 APK**——运行时用的是框架注入的那份。
+
+签名密钥 `lspbaseline.jks` 首次构建自动生成，口令默认 `lspbaseline`，不入库。正式模块务必换掉。
+
+---
+
+## 装与启用
+
+```powershell
+adb install -r dist\lsp-baseline.apk
+```
+
+然后在 LSPosed 管理器里启用模块、勾选 `scope.list` 里的包名，重启目标进程。
+
+`scope.list` 默认是 `com.android.settings`，只为了让骨架能立刻验证链路，改模块时换成自己的目标。
+
+---
+
+## 换成自己的模块，改这几处
+
+1. `AndroidManifest.xml` 的 `package`
+2. `java\` 下包目录和类名
+3. `META-INF\xposed\java_init.list` —— 必须是入口类的**全名**
+4. `META-INF\xposed\scope.list` —— 目标包名
+5. `res\values\strings.xml` —— 模块名和描述
+6. `build.ps1` 顶部的 `PKG` / `ENTRY` / `OUT_NAME`
+
+改包名时，第 1、2、3 处必须同时改，只改一处框架会找不到入口类，且**不会报错**，只是静默不加载。
+
+---
+
+## 骨架本身不做什么
+
+- 不挂任何目标包，只打 `loaded` / `package loaded` 两行日志
+- 不带 Activity、不带设置界面、不带资源文件
+- 不带 helper、不带防腐、不带作用域自动申请
+
+这些是业务层的事，骨架只保证"能编译、能被框架识别、能加载"。
+
+---
+
+## 已知限制
+
+- **lambda 不可用**。`android.jar` 里没有 `java.lang.invoke.LambdaMetafactory`，`javac -bootclasspath android.jar` 直接编译失败。钩子一律用匿名内部类，`MainHook.hookMethod` 就是范例。
+- 无版本号以外的签名保护，`apksigner` 输 v1+v2+v3，装哪都行。

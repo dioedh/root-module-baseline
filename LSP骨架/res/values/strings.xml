@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LSP 骨架</string>
+    <string name="module_desc">LSPosed 模块骨架，不改任何目标应用的行为</string>
+</resources>

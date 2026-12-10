@@ -1,6 +1,6 @@
 # Root 模块基础仓库
 
-Magisk / KernelSU / APatch 模块的地基。不装任何业务，只解决四件事：**骨架对不对、检查拦不拦得住、装机快不快、发布合不合规**。
+Magisk / KernelSU / APatch 模块与 LSPosed 模块的地基。不装任何业务，只解决四件事：**骨架对不对、检查拦不拦得住、装机快不快、发布合不合规**。
 
 真源是仓库：`github.com/dioedh/root-module-baseline`（私有）。本地目录只是 clone 副本，删了、换机器都能 clone 回来。
 
@@ -18,10 +18,12 @@ git clone https://github.com/dioedh/root-module-baseline.git "D:\工作流目录
 
 | 块 | 位置 | 作用 |
 |---|---|---|
-| **骨架** | `模块基线\` | 结构正确的最小模块（MMT-Extended v3.7），复制它开新模块 |
+| **骨架** | `模块基线\`、`LSP骨架\` | 结构正确的最小模块：前者产出 zip（Magisk/KSU/APatch），后者产出 apk（LSPosed） |
 | **工具** | `tools\`、`模块基线\tools\`、根目录脚本 | 建模块、检查、打包、装机、发布前检查 |
 | **规范** | 本文件 + `发布规范.md` | 开发约定、发布口径、红线 |
 | **模块** | `modules\` | 实际开发中的模块，每个独立版本号，`modules\*` 不入库 |
+
+两条骨架线产物不同、构建链不同、检查点不同，**互不复用**：`模块基线\` 是 zip + 生命周期脚本，`LSP骨架\` 是 apk + aapt2/javac/d8 构建链。别把一边的文件复制到另一边。
 
 一句话：**新模块别从零想结构，直接从这里的骨架起步，照这里的规则检查、装机、发布。**
 
@@ -52,6 +54,11 @@ git clone https://github.com/dioedh/root-module-baseline.git "D:\工作流目录
 │       └─ deploy.ps1   一键装机（推包 + 安装 + 回读校验）
 ├─ modules\             ← 所有实际模块
 │   └─ <模块名>\        每个模块独立版本号、独立 dist\、独立 tools\check.ps1
+├─ LSP骨架\             ← LSPosed 模块骨架，产出 apk，细节见 LSP骨架\README.md
+│   ├─ java\            入口类，继承 io.github.libxposed.api.XposedModule
+│   ├─ META-INF\xposed\ 入口清单 java_init.list、作用域 scope.list、API 等级 module.prop
+│   ├─ build.ps1        aapt2 → javac → d8 → zipalign → apksigner
+│   └─ dist\            产物 lsp-baseline.apk（不入库）
 └─ _上游参考\           MMT-Extended 上游副本（不入库）
 ```
 
@@ -66,6 +73,23 @@ git clone https://github.com/dioedh/root-module-baseline.git "D:\工作流目录
 | 3. 检查 | `.\tools\check.ps1` | 打包时也会自动跑，不通过不出包 |
 | 4. 装机 | `.\tools\deploy.ps1 -Activate` | 走 Magisk 官方安装器，约 1 秒 |
 | 5. 发布 | `.\tools\release-check.ps1` → 人工上传 | 口径见 `发布规范.md` |
+
+---
+
+## 做 LSPosed 模块
+
+LSPosed 模块不是 zip 而是 apk，构建链和生效方式都不同，单独走 `LSP骨架\`：
+
+```powershell
+cd .\LSP骨架
+.\build.ps1            # 出 dist\lsp-baseline.apk
+.\build.ps1 -Run       # 构建完直接装机
+.\build.ps1 -Clean     # 先清 build\
+```
+
+用的是官方 **Modern Xposed API 102**，与本机 LSPosed v2.2.x 的框架 API 等级对齐，不是老的 XposedBridge 82。改包名时必须同时改 `AndroidManifest.xml`、`java\` 包目录、`META-INF\xposed\java_init.list` 三处——少改一处框架会**静默不加载**，不报错。
+
+Modern API 的边界也写在那份说明里：没有 `XposedHelpers`、没有资源 hook、模块 App 不再被自己 hook。完整内容见 [`LSP骨架\README.md`](LSP骨架/README.md)。
 
 ---
 

@@ -1,0 +1,6 @@
+# Modern Xposed API module config (Java properties format)
+# minApiVersion / targetApiVersion required, staticScope optional.
+# Baseline pins API 102 to match LSPosed v2.2.x framework API level.
+minApiVersion=102
+targetApiVersion=102
+staticScope=false

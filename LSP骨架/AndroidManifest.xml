@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Modern Xposed API 的模块声明方式：
+    模块名   -> android:label
+    模块描述 -> android:description
+    作用域   -> META-INF/xposed/scope.list
+    入口     -> META-INF/xposed/java_init.list
+    框架要求 -> META-INF/xposed/module.prop
+  不再使用 xposedmodule / xposeddescription / xposedminversion 这类 meta-data。
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.baseline.lsp"
+    android:versionCode="1"
+    android:versionName="1.0.0">
+
+    <application
+        android:allowBackup="false"
+        android:description="@string/module_desc"
+        android:hasCode="true"
+        android:label="@string/app_name" />
+
+</manifest>

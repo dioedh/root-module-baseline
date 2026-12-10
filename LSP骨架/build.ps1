@@ -1,0 +1,171 @@
+﻿# LSP骨架 构建脚本（Modern Xposed API 102）
+#   产物：dist\lsp-baseline.apk
+#   依赖：D:\AndroidToolchain（aapt2 / d8 / zipalign / apksigner + JDK17 + android-34 android.jar）
+#   唯一外部依赖 io.github.libxposed:api 的 aar 首次构建自动下载到 deps\（deps 不入库）
+#
+# 用法：
+#   .\build.ps1                 完整重建
+#   .\build.ps1 -Clean          先清 build\
+#   .\build.ps1 -Run            构建后直接安装到手机
+param(
+    [switch]$Clean,
+    [switch]$Run,
+    [string]$Toolchain = 'D:\AndroidToolchain',
+    [string]$Adb       = 'C:\Users\83845\platform-tools\adb.exe',
+    [string]$Device    = '192.168.1.60:5555',
+    [string]$KsPass    = 'lspbaseline'
+)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+
+$API_VER   = '102.0.0'
+$PKG       = 'com.baseline.lsp'
+$ENTRY     = 'com.baseline.lsp.MainHook'
+$ALIAS     = 'lspbaseline'
+$OUT_NAME  = 'lsp-baseline.apk'
+
+$BT   = Join-Path $Toolchain 'android-14'
+$JDK  = Join-Path $Toolchain "jdk-17.0.21.1+2\bin"
+$PLAT = Join-Path $Toolchain 'android-34\android.jar'
+$AAR  = Join-Path $PSScriptRoot "deps\api-$API_VER.aar"
+$LIB  = Join-Path $PSScriptRoot 'deps\api-classes.jar'
+
+# d8.bat 依赖 JAVA_HOME，必须在本进程内设好
+$env:JAVA_HOME = Join-Path $Toolchain 'jdk-17.0.21.1+2'
+$env:PATH = "$JDK;$env:PATH"
+
+# ---------- 0. 环境校验 ----------
+foreach ($p in @(
+    (Join-Path $BT 'aapt2.exe'), (Join-Path $BT 'd8.bat'),
+    (Join-Path $BT 'zipalign.exe'), (Join-Path $BT 'apksigner.bat'),
+    (Join-Path $JDK 'javac.exe'), (Join-Path $JDK 'jar.exe'),
+    (Join-Path $JDK 'keytool.exe'), $PLAT)) {
+    if (-not (Test-Path -LiteralPath $p)) { throw "缺少构建依赖: $p" }
+}
+
+# ---------- 0. 静态一致性检查 ----------
+# 用子进程跑：check.ps1 里的 exit 会终止调用方脚本，直接 & 调用会把构建一起退出
+$check = Join-Path $PSScriptRoot 'tools\check.ps1'
+if (Test-Path -LiteralPath $check) {
+    $psExe = (Get-Process -Id $PID).Path
+    & $psExe -NoProfile -File $check -Root $PSScriptRoot
+    if ($LASTEXITCODE -ne 0) { throw '静态检查未通过，停止构建' }
+} else {
+    Write-Host '[0/6] 未找到 tools\check.ps1，跳过静态检查'
+}
+
+# ---------- 1. 准备 api 依赖（仅编译期，不进 APK） ----------
+if (-not (Test-Path -LiteralPath $AAR)) {
+    Write-Host "[1/6] 下载 libxposed api $API_VER"
+    New-Item -ItemType Directory -Force -Path (Split-Path $AAR) | Out-Null
+    $url = "https://repo1.maven.org/maven2/io/github/libxposed/api/$API_VER/api-$API_VER.aar"
+    Invoke-WebRequest -Uri $url -OutFile $AAR -TimeoutSec 90
+} else {
+    Write-Host "[1/6] 依赖已存在"
+}
+if (-not (Test-Path -LiteralPath $LIB)) {
+    $tmp = Join-Path $PSScriptRoot 'build\_aar'
+    if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+    Expand-Archive -LiteralPath $AAR -DestinationPath $tmp -Force
+    Copy-Item (Join-Path $tmp 'classes.jar') $LIB -Force
+}
+if (-not (Test-Path -LiteralPath $LIB)) { throw "无法从 aar 解出 classes.jar" }
+
+Set-Location $PSScriptRoot
+if ($Clean) {
+    if (Test-Path 'build') { Remove-Item 'build' -Recurse -Force }
+    # dist 也一起清，否则旧的 .idsig / 旧版本包会残留在产物目录里
+    if (Test-Path 'dist') { Get-ChildItem 'dist' -File | Remove-Item -Force }
+}
+foreach ($d in @('build\res', 'build\classes', 'build\dex', 'build\apk', 'dist')) {
+    New-Item -ItemType Directory -Force -Path $d | Out-Null
+}
+
+# ---------- 2. 编译资源 ----------
+Write-Host '[2/6] aapt2 compile + link'
+& (Join-Path $BT 'aapt2.exe') compile --dir res -o build\res.zip
+if ($LASTEXITCODE -ne 0) { throw 'aapt2 compile 失败' }
+
+& (Join-Path $BT 'aapt2.exe') link -o build\base.apk -I $PLAT `
+    --manifest AndroidManifest.xml `
+    --min-sdk-version 26 --target-sdk-version 34 `
+    build\res.zip
+if ($LASTEXITCODE -ne 0) { throw 'aapt2 link 失败' }
+
+# ---------- 3. 编译 Java -> dex ----------
+Write-Host '[3/6] javac + d8'
+$javaFiles = Get-ChildItem java -Recurse -Filter *.java |
+    ForEach-Object { $_.FullName.Substring($PWD.Path.Length + 1) }
+if (-not $javaFiles) { throw 'java\ 下没有源文件' }
+
+$javacArgs = @(
+    '-encoding', 'UTF-8', '-source', '8', '-target', '8',
+    '-bootclasspath', $PLAT, '-classpath', $LIB,
+    '-d', 'build\classes'
+) + $javaFiles
+& (Join-Path $JDK 'javac.exe') @javacArgs
+if ($LASTEXITCODE -ne 0) { throw 'javac 失败' }
+
+& (Join-Path $JDK 'jar.exe') cf build\classes.jar -C build\classes .
+if ($LASTEXITCODE -ne 0) { throw 'jar 打包失败' }
+
+& (Join-Path $BT 'd8.bat') --release --min-api 26 --lib $PLAT --output build\dex build\classes.jar
+if (-not (Test-Path 'build\dex\classes.dex')) { throw 'd8 未产出 classes.dex' }
+
+# ---------- 4. 组装 APK ----------
+Write-Host '[4/6] 组装 APK（dex + META-INF/xposed）'
+Copy-Item build\base.apk build\apk\unsigned.apk -Force
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip = [System.IO.Compression.ZipFile]::Open((Join-Path $PWD 'build\apk\unsigned.apk'), 'Update')
+try {
+    $dex = $zip.CreateEntry('classes.dex', 'Optimal')
+    $dst = $dex.Open()
+    $src = [System.IO.File]::OpenRead((Join-Path $PWD 'build\dex\classes.dex'))
+    $src.CopyTo($dst); $src.Close(); $dst.Close()
+
+    # Modern API 靠这三个文件识别模块，必须在签名之前写进去
+    foreach ($f in @('java_init.list', 'module.prop', 'scope.list')) {
+        $srcPath = Join-Path $PWD "META-INF\xposed\$f"
+        if (-not (Test-Path -LiteralPath $srcPath)) { throw "缺少 META-INF\xposed\$f" }
+        $entry = $zip.CreateEntry("META-INF/xposed/$f", 'Optimal')
+        $es = $entry.Open()
+        $bytes = [System.IO.File]::ReadAllBytes($srcPath)
+        $es.Write($bytes, 0, $bytes.Length)
+        $es.Close()
+    }
+} finally {
+    $zip.Dispose()
+}
+
+# ---------- 5. 对齐 ----------
+Write-Host '[5/6] zipalign'
+& (Join-Path $BT 'zipalign.exe') -f -p 4 build\apk\unsigned.apk build\apk\aligned.apk
+if ($LASTEXITCODE -ne 0) { throw 'zipalign 失败' }
+
+# ---------- 6. 签名 ----------
+Write-Host '[6/6] 签名'
+$ks = Join-Path $PSScriptRoot "$ALIAS.jks"
+if (-not (Test-Path -LiteralPath $ks)) {
+    & (Join-Path $JDK 'keytool.exe') -genkeypair -keystore $ks -alias $ALIAS `
+        -keyalg RSA -keysize 2048 -validity 10950 `
+        -storepass $KsPass -keypass $KsPass `
+        -dname "CN=$ALIAS, OU=lsp, O=baseline, L=NA, ST=NA, C=CN" | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'keytool 生成密钥失败' }
+}
+$out = Join-Path $PWD "dist\$OUT_NAME"
+& (Join-Path $BT 'apksigner.bat') sign --ks $ks --ks-key-alias $ALIAS `
+    --ks-pass "pass:$KsPass" --key-pass "pass:$KsPass" `
+    --v4-signing-enabled false `
+    --out $out build\apk\aligned.apk
+if ($LASTEXITCODE -ne 0) { throw 'apksigner 签名失败' }
+
+& (Join-Path $BT 'apksigner.bat') verify $out | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'apksigner 校验失败' }
+
+$kb = [math]::Round((Get-Item $out).Length / 1KB, 1)
+Write-Host "构建完成: $out ($kb KB)"
+
+if ($Run) {
+    & $Adb -s $Device install -r $out
+}

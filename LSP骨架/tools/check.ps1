@@ -1,0 +1,137 @@
+﻿# LSP骨架 静态一致性检查
+#   只查"改包名漏改一处导致框架静默不加载"这类问题，不编译。
+#   构建时自动跑，也可以单独跑：.\tools\check.ps1
+param([string]$Root = (Split-Path $PSScriptRoot -Parent))
+
+$ErrorActionPreference = 'Stop'
+$fail = New-Object System.Collections.Generic.List[string]
+$warn = New-Object System.Collections.Generic.List[string]
+
+function Get-AttrText($path) {
+    if (-not (Test-Path -LiteralPath $path)) { return $null }
+    return (Get-Content -LiteralPath $path -Raw -Encoding UTF8)
+}
+
+# ---------- 1. AndroidManifest 的 package ----------
+$mfPath = Join-Path $Root 'AndroidManifest.xml'
+$pkg = $null
+if (-not (Test-Path -LiteralPath $mfPath)) {
+    $fail.Add('缺少 AndroidManifest.xml')
+} else {
+    try {
+        [xml]$mf = Get-Content -LiteralPath $mfPath -Raw -Encoding UTF8
+        $pkg = $mf.manifest.package
+        if ([string]::IsNullOrWhiteSpace($pkg)) { $fail.Add('AndroidManifest.xml 没有 package 属性') }
+    } catch {
+        $fail.Add("AndroidManifest.xml 不是合法 XML: $($_.Exception.Message)")
+    }
+}
+
+# ---------- 2. java_init.list 与源码路径 ----------
+$initPath = Join-Path $Root 'META-INF\xposed\java_init.list'
+$entries = @()
+if (-not (Test-Path -LiteralPath $initPath)) {
+    $fail.Add('缺少 META-INF\xposed\java_init.list')
+} else {
+    $entries = @(Get-Content -LiteralPath $initPath -Encoding UTF8 |
+        ForEach-Object { $_.Trim() } |
+        Where-Object { $_ -ne '' -and -not $_.StartsWith('#') })
+    if ($entries.Count -eq 0) { $fail.Add('java_init.list 为空，框架不会加载任何入口') }
+}
+
+foreach ($e in $entries) {
+    $rel = 'java\' + ($e -replace '\.', '\') + '.java'
+    $src = Join-Path $Root $rel
+    if (-not (Test-Path -LiteralPath $src)) {
+        $fail.Add("java_init.list 里的入口 $e 找不到源文件 $rel")
+        continue
+    }
+    $text = Get-AttrText $src
+    $simpleName = ($e -split '\.')[-1]
+
+    if ($text -notmatch "class\s+$([regex]::Escape($simpleName))\b") {
+        $fail.Add("$rel 里没有声明类 $simpleName")
+    }
+    if ($text -notmatch 'extends\s+XposedModule\b') {
+        $fail.Add("$rel 的 $simpleName 没有 extends XposedModule")
+    }
+    if ($text -notmatch 'public\s+class') {
+        $fail.Add("$rel 的 $simpleName 不是 public，框架无法实例化")
+    }
+    # 显式构造必须是 public 无参；不写构造则用默认的，视为通过
+    if ($text -match '\bprivate\s+' + [regex]::Escape($simpleName) + '\s*\(' -or
+        $text -match '\bprotected\s+' + [regex]::Escape($simpleName) + '\s*\(') {
+        $fail.Add("$rel 的构造器不是 public，框架反射实例化会失败")
+    }
+    # lambda 检测：先剔除字符串字面量，避免把日志里的 "-> " 误判成箭头函数
+    $noStr = $text -replace '"[^"]*"', '""'
+    if ($noStr -match '->') {
+        $warn.Add("$rel 出现 lambda 箭头，android.jar 无 LambdaMetafactory，javac 会编译失败")
+    }
+    if ($pkg) {
+        if ($e -notmatch "^$([regex]::Escape($pkg))\.") {
+            $warn.Add("入口 $e 的包名与 AndroidManifest 的 package ($pkg) 不一致")
+        }
+        $declared = if ($text -match 'package\s+([\w\.]+)\s*;') { $Matches[1] } else { '' }
+        if ($declared -and $declared -ne $e.Substring(0, $e.LastIndexOf('.'))) {
+            $fail.Add("$rel 里 package 是 $declared，与 java_init.list 的 $e 对不上")
+        }
+    }
+}
+
+# ---------- 3. module.prop ----------
+$propPath = Join-Path $Root 'META-INF\xposed\module.prop'
+if (-not (Test-Path -LiteralPath $propPath)) {
+    $fail.Add('缺少 META-INF\xposed\module.prop')
+} else {
+    $prop = @{}
+    Get-Content -LiteralPath $propPath -Encoding UTF8 | ForEach-Object {
+        $line = $_.Trim()
+        if ($line -eq '' -or $line.StartsWith('#')) { return }
+        $i = $line.IndexOf('=')
+        if ($i -gt 0) { $prop[$line.Substring(0, $i).Trim()] = $line.Substring($i + 1).Trim() }
+    }
+    foreach ($k in @('minApiVersion', 'targetApiVersion')) {
+        if (-not $prop.ContainsKey($k)) {
+            $fail.Add("module.prop 缺少必填项 $k")
+        } elseif ($prop[$k] -notmatch '^\d+$') {
+            $fail.Add("module.prop 的 $k 不是整数: $($prop[$k])")
+        }
+    }
+    if ($prop.ContainsKey('minApiVersion') -and $prop.ContainsKey('targetApiVersion') -and
+        $prop['minApiVersion'] -match '^\d+$' -and $prop['targetApiVersion'] -match '^\d+$') {
+        if ([int]$prop['minApiVersion'] -gt [int]$prop['targetApiVersion']) {
+            $fail.Add('module.prop 的 minApiVersion 大于 targetApiVersion')
+        }
+    }
+    if ($prop.ContainsKey('staticScope') -and $prop['staticScope'] -notmatch '^(true|false)$') {
+        $fail.Add("module.prop 的 staticScope 只能是 true/false: $($prop['staticScope'])")
+    }
+}
+
+# ---------- 4. scope.list ----------
+$scopePath = Join-Path $Root 'META-INF\xposed\scope.list'
+if (-not (Test-Path -LiteralPath $scopePath)) {
+    $warn.Add('缺少 scope.list，模块在管理器里没有默认作用域')
+} else {
+    $lines = @(Get-Content -LiteralPath $scopePath -Encoding UTF8 |
+        ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' -and -not $_.StartsWith('#') })
+    if ($lines.Count -eq 0) { $warn.Add('scope.list 为空') }
+    foreach ($l in $lines) {
+        if ($l -notmatch '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$') {
+            $fail.Add("scope.list 里有非法包名: $l")
+        }
+    }
+}
+
+# ---------- 输出 ----------
+$RootName = Split-Path $Root -Leaf
+if ($fail.Count -eq 0 -and $warn.Count -eq 0) {
+    Write-Host "[LSP检查] $RootName 全部通过"
+} else {
+    $fail | ForEach-Object { Write-Host "[失败] $_" }
+    $warn | ForEach-Object { Write-Host "[警告] $_" }
+    Write-Host ("[LSP检查] 失败 {0} 项，警告 {1} 项" -f $fail.Count, $warn.Count)
+}
+if ($fail.Count -gt 0) { exit 1 }
+exit 0
