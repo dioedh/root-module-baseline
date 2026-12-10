@@ -3,11 +3,13 @@
 #   .\deploy.ps1                  自动取 dist 下最新的 zip
 #   .\deploy.ps1 -Zip ..\dist\x.zip
 #   .\deploy.ps1 -NoClean         装完不删手机上的临时包
+#   .\deploy.ps1 -Start           装完就地跑 service.sh（不重启设备），并回读进程
 #
 # 只做安装与校验，绝不重启设备。
 param(
     [string]$Zip = '',
     [switch]$NoClean,
+    [switch]$Start,
     [string]$Adb = ''
 )
 
@@ -105,11 +107,26 @@ if ($rp['version'] -ne $ver) {
 }
 Write-Output "[校验] 落位正常：$modDir  version=$($rp['version']) versionCode=$($rp['versionCode'])"
 
-# ---- 8. 清理临时包 ----
+# ---- 8. 热启动（可选）：不重启设备，让常驻进程立刻跑起来 ----
+# 默认只装到磁盘、等下次开机生效。测试流程里不方便重启时用 -Start：
+# 模块的 service.sh 一般自带旧实例清理，就地跑一次即可；随后按「命令行里
+# 含模块目录」数进程，>0 说明确实起来了（不依赖具体进程名）。
+if ($Start) {
+    Write-Output '[启动] service.sh（热启动，不重启设备）'
+    & $Adb shell "su -c 'cd $modDir && nohup sh service.sh >/dev/null 2>&1 &'" 2>&1 | Out-Null
+    Write-Output '[等待] 45 秒'
+    Start-Sleep -Seconds 45
+    $cnt = (& $Adb shell "su -c 'ps -A -o ARGS 2>/dev/null | grep -c $modDir'" 2>&1 | Out-String).Trim()
+    $cnt = ($cnt -replace '\D','')
+    if (-not $cnt) { $cnt = '0' }
+    Write-Output "[进程] 命令行含模块目录的进程数：$cnt"
+    if ([int]$cnt -lt 1) { throw '热启动后没有进程在跑，看模块自己的日志' }
+}
+# ---- 9. 清理临时包 ----
 if (-not $NoClean) {
     & $Adb shell "su -c 'rm -f $remote'" 2>&1 | Out-Null
     Write-Output '[清理] 已删除手机上的临时包'
 }
 
 Write-Output ''
-Write-Output '安装完成。模块在下次开机生效（本脚本不会重启设备）。'
+Write-Output '安装完成。模块在下次开机生效；要立刻生效用 -Start（本脚本绝不重启设备）。'
