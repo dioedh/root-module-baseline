@@ -39,7 +39,7 @@ git clone https://github.com/dioedh/root-module-baseline.git "D:\工作流目录
 ├─ sync.ps1              本地与远端同步
 ├─ 发布规范.md           发布口径：包内容、主页文案、上传流程、红线
 ├─ tools\
-│   └─ release-check.ps1 发布前检查（版本一致性、主页、包体、资产命名）
+│   └─ release-check.ps1 发布前检查（版本一致性、主页、包体、完整性校验、凭证、资产命名）
 ├─ 模块基线\            ← 骨架模板，不要直接改（改了就影响以后所有新模块）
 │   ├─ META-INF\        安装器
 │   ├─ common\          MMT 核心逻辑
@@ -65,6 +65,8 @@ git clone https://github.com/dioedh/root-module-baseline.git "D:\工作流目录
 ---
 
 ## 从零到一个已发布的模块
+
+下面这条是 **zip 型模块**（Magisk / KSU / APatch）的流程，apk 型（LSPosed）见下一节。
 
 | 步骤 | 命令 | 说明 |
 |---|---|---|
