@@ -2,10 +2,10 @@
 
 Magisk / KernelSU / APatch 模块的地基。不装任何业务，只解决四件事：**骨架对不对、检查拦不拦得住、装机快不快、发布合不合规**。
 
-真源是仓库：`github.com/dioedh/magisk-module-baseline`（私有）。本地目录只是 clone 副本，删了、换机器都能 clone 回来。
+真源是仓库：`github.com/dioedh/root-module-baseline`（私有）。本地目录只是 clone 副本，删了、换机器都能 clone 回来。
 
 ```powershell
-git clone https://github.com/dioedh/magisk-module-baseline.git "D:\工作流目录\模块开发基线"
+git clone https://github.com/dioedh/root-module-baseline.git "D:\工作流目录\模块开发基线"
 ```
 
 规矩：**开工前 `git pull`，收工跑 `.\sync.ps1`**。不推就等于没存。

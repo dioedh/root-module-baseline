@@ -11,7 +11,7 @@ $credFile = 'D:\工作流目录\.credentials\github.txt'
 if (-not (Test-Path -LiteralPath $credFile)) { throw "缺少令牌文件: $credFile" }
 $tok = (Get-Content -LiteralPath $credFile -Raw).Trim()
 if (-not $tok) { throw "令牌文件为空: $credFile" }
-$url = "https://dioedh:$tok@github.com/dioedh/magisk-module-baseline.git"
+$url = "https://dioedh:$tok@github.com/dioedh/root-module-baseline.git"
 
 # 自动选出口：代理端口通就走代理，不通就直连。
 # git 全局配置里可能写着 http.proxy=127.0.0.1:8080，代理软件一关就会
