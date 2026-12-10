@@ -14,15 +14,22 @@ git clone https://github.com/dioedh/magisk-module-baseline.git "D:\工作流目�
 
 ```
 模块开发基线/
+├─ .editorconfig         编辑器规则：.sh 强制 LF 无 BOM，.ps1 强制 UTF-8 BOM
+├─ new-module.ps1        从一个 id 建出完整模块（查重 + 复制 + 改清单）
 ├─ 模块基线\            ← 骨架模板，不要直接改（改了就影响以后所有新模块）
 │   ├─ META-INF\        安装器
 │   ├─ common\          MMT 核心逻辑
 │   ├─ customize.sh     安装期配置
 │   ├─ module.prop      模块身份
+│   ├─ post-fs-data.sh  开机最早期（阻塞，上限约 10 秒）
+│   ├─ service.sh       开机后期常驻
+│   ├─ boot-completed.sh 开机完成之后
 │   ├─ build.ps1        单模块打包
-│   └─ tools\check.ps1  打包前检查
+│   └─ tools\
+│       ├─ check.ps1    打包前检查（每个模块各一份，互不影响）
+│       └─ deploy.ps1   一键装机（推包 + 安装 + 回读校验）
 ├─ modules\             ← 所有实际模块
-│   └─ <模块名>\        每个模块独立版本号、独立 dist\
+│   └─ <模块名>\        每个模块独立版本号、独立 dist\、独立 tools\check.ps1
 ├─ build-all.ps1        批量打包 modules\ 下所有模块
 └─ _上游参考\           MMT-Extended 上游副本（不入库）
 ```
@@ -31,30 +38,65 @@ git clone https://github.com/dioedh/magisk-module-baseline.git "D:\工作流目�
 
 ```powershell
 cd D:\工作流目录\模块开发基线
-Copy-Item -LiteralPath ".\模块基线" -Destination ".\modules\<模块名>" -Recurse
+.\new-module.ps1 -Id mymod -Name "我的模块" -Desc "做什么用的" -Author "dioedh"
 ```
 
-然后改 `modules\<模块名>\module.prop`，写业务脚本，单独打包。
+脚本会拦三种情况：id 不合法（必须小写字母开头）、仓库里已有同 id（会互相覆盖）、目标目录已存在。建完自动跑一次自检，不通过直接失败。
+
+**不要手动复制骨架**——手复制最容易忘改 id，两个模块同 id 会装进同一个 `/data/adb/modules/<id>`，后装的把前一个覆盖掉。
 
 ## 打包
 
 ```powershell
-# 单个模块
 cd .\modules\<模块名>
-.\build.ps1
+.\build.ps1              # 自动递增版本后打包
+.\build.ps1 -NoBump      # 版本不变，原样打包
 
-# 全部模块
-.\build-all.ps1
+cd ..\..
+.\build-all.ps1          # 全部模块
 ```
 
-产物在各模块自己的 `dist\` 下：`<id>-<version>.zip`。
+产物在模块自己的 `dist\` 下：
+
+- `<id>-<version>.zip` 安装包
+- `<id>-<version>.zip.sha256` 完整性校验
+- zip 内附 `build-info.txt`：id / 版本 / 打包时间 / 机器名 / commit，排错时一眼定位
+
+## 装机
+
+```powershell
+cd .\modules\<模块名>
+.\tools\deploy.ps1                 # 自动取 dist 下最新包
+.\tools\deploy.ps1 -Zip 路径.zip   # 指定包
+```
+
+推包 → `magisk --install-module` → 回读 `/data/adb/modules/<id>/module.prop` 对版本 → 清理临时包。**不重启设备**，模块下次开机会生效。
+
+## 生命周期脚本
+
+三个脚本名写错就永远不执行，而且不报错，`check.ps1` 会拦 `boot-complete.sh` 这种拼写。
+
+| 文件 | 时机 | 注意 |
+|---|---|---|
+| `post-fs-data.sh` | data 已挂载、zygote 未起 | **阻塞**，Magisk 上限约 10 秒，别在这里 sleep |
+| `service.sh` | 开机后期，与系统并行 | 不是前台进程，要常驻得自己管循环 |
+| `boot-completed.sh` | 系统完全开机后 | Magisk 下 MMT 会自动加开机等待，别再自己写等待循环 |
+
+三个脚本里都**不要自己声明** `MODPATH`/`MODDIR`/`MODID`，MMT 安装时会自动注入。
 
 ## 版本与提交
 
-- 每个模块版本号**独立递增**，互不影响；
-- 提交信息带模块名：`<模块名>: 修复 xxx`；
-- `dist\` 不入库（已 gitignore），要发版就传到 Release。
+- 每个模块版本号**独立递增**，互不影响；每段只用一位数字，超 9 进位（1.9.9 → 2.0.0）
+- 提交信息带模块名：`<模块名>: 修复 xxx`
+- `dist\` 不入库（已 gitignore），要发版就传到 Release
 
 ## 骨架升级
 
-骨架改动只改 `模块基线\`，已建好的模块**不会自动同步**——需要手动把 `build.ps1`、`tools\check.ps1` 拷过去，业务脚本不动。
+骨架改动只改 `模块基线\`，已建好的模块**不会自动同步**。这是故意的：共享一份 `check.ps1` 看着省事，但那份一旦改坏，所有模块会同时打不出包。
+
+需要同步时手动拷这两个过去，业务脚本不动：
+
+```powershell
+Copy-Item .\模块基线\tools\check.ps1 .\modules\<模块名>\tools\check.ps1
+Copy-Item .\模块基线\build.ps1       .\modules\<模块名>\build.ps1
+```

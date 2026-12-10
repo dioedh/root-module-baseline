@@ -9,14 +9,13 @@ $Root = (Resolve-Path -LiteralPath $Root).Path
 $DistDir = Join-Path $Root 'dist'
 
 # ---- 1. 静态检查 ----
-# 单仓多模块：模块目录不必自带 tools\check.ps1，找不到时自动回退到仓库根共享的
-# 模块基线\tools\check.ps1。检查规则只维护一份，改一次对所有模块生效。
+# 每个模块自带一份 tools\check.ps1，各管各的规则，互不影响。
+# 刻意不做"仓库共享一份"：共享脚本一旦改坏，所有模块会同时打不出包，
+# 一个模块的问题会扩散到全部模块。宁可多存几份，也不要这种耦合。
 $check = Join-Path $Root 'tools\check.ps1'
 if (-not (Test-Path -LiteralPath $check)) {
-    $shared = Join-Path $Root '..\..\模块基线\tools\check.ps1'
-    if (Test-Path -LiteralPath $shared) { $check = (Resolve-Path -LiteralPath $shared).Path }
+    throw "缺少 tools\check.ps1：$check`n（每个模块一份，从骨架新建模块时会自带）"
 }
-if (-not (Test-Path -LiteralPath $check)) { throw '缺少 tools\check.ps1（模块内与仓库共享路径均未找到）' }
 & $check -Root $Root
 if ($LASTEXITCODE -ne 0) { throw '静态检查未通过，已中止打包。' }
 
@@ -95,12 +94,46 @@ try {
         $s.Dispose()
         $count++
     }
+
+    # ---- 构建信息：只用于排错，不参与模块运行 ----
+    # 装上出问题时能一眼看出这包是哪次提交、什么时候打的
+    $commit = ''
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $c = & git -C $Root rev-parse --short HEAD 2>&1
+        if ($LASTEXITCODE -eq 0 -and $c) { $commit = (($c | Out-String).Trim() -split "`n")[0] }
+    } catch { }
+    $ErrorActionPreference = $oldEap
+
+    $infoLines = @(
+        "id=$id",
+        "version=$ver",
+        "versionCode=$code",
+        "built=$((Get-Date).ToString('yyyy-MM-dd HH:mm:ss zzz'))",
+        "host=$env:COMPUTERNAME",
+        "commit=$commit"
+    )
+    $ib = [Text.Encoding]::UTF8.GetBytes(($infoLines -join "`n") + "`n")
+    $bi = $zip.CreateEntry('build-info.txt', [IO.Compression.CompressionLevel]::Optimal)
+    $bi.ExternalAttributes = [int]([Convert]::ToInt32('100644', 8) -shl 16)
+    $bs = $bi.Open()
+    $bs.Write($ib, 0, $ib.Length)
+    $bs.Dispose()
 } finally {
     $zip.Dispose()
     $fs.Dispose()
 }
 
 $kb = [math]::Round((Get-Item -LiteralPath $zipPath).Length / 1KB, 1)
+
+# ---- 5. SHA256（校验包完整性，装机/下发时对一下就知道有没有被改）----
+$sha = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLower()
+$shaFile = "$zipPath.sha256"
+[IO.File]::WriteAllText($shaFile, "$sha  $([IO.Path]::GetFileName($zipPath))`n",
+    (New-Object System.Text.UTF8Encoding($false)))
+
 Write-Output ""
 Write-Output "[完成] $zipPath"
 Write-Output "[内容] $count 个文件, $kb KB, 版本 $ver (versionCode $code)"
+Write-Output "[SHA256] $sha"

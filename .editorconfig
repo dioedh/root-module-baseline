@@ -1,0 +1,36 @@
+# 编辑器行为统一：这是为了防住 Windows 上最容易毁掉模块的两件事
+#   1) .sh 被写成 CRLF  → shell 直接执行失败
+#   2) .sh 带 UTF-8 BOM  → shell 报 "not found" 类错误
+# 任何编辑器（VS Code / Notepad++ / Rider）打开本仓库都会按这里的规则来。
+
+root = true
+
+[*]
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+# shell 与模块清单：Unix 换行、无 BOM
+[*.{sh,prop}]
+end_of_line = lf
+charset = utf-8
+
+# 安装器两个文件由 Magisk 原样执行，任何改动都可能致命
+[META-INF/com/google/android/update-binary]
+end_of_line = lf
+charset = utf-8
+insert_final_newline = false
+
+[META-INF/com/google/android/updater-script]
+end_of_line = lf
+charset = utf-8
+insert_final_newline = false
+
+# PowerShell：必须是带 BOM 的 UTF-8 + CRLF
+# 无 BOM 时 PowerShell 5.1 会按 GBK 解析中文注释，直接 ParserError 崩掉
+[*.ps1]
+end_of_line = crlf
+charset = utf-8-bom
+indent_size = 4

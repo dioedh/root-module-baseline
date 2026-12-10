@@ -33,7 +33,9 @@ if (-not (Test-Path -LiteralPath $propPath)) {
         }
     }
     if ($prop.ContainsKey('id')) {
-        if ($prop['id'] -match '^[a-z][a-z0-9._-]*$') { Add-Result 'OK' "id 合法: $($prop['id'])" }
+        # 必须用 -cmatch：PowerShell 的 -match 默认忽略大小写，
+        # 否则 "BadID" 这类大写 id 会被判成合法，装到手机上目录名就对不上
+        if ($prop['id'] -cmatch '^[a-z][a-z0-9._-]*$') { Add-Result 'OK' "id 合法: $($prop['id'])" }
         else { Add-Result 'FAIL' "id 必须小写、无空格、仅 a-z0-9._- : $($prop['id'])" }
     }
     if ($prop.ContainsKey('version')) {
@@ -97,7 +99,72 @@ if (-not $hasCustom) {
     }
 }
 
-# 4) 换行符 / BOM（Windows 上最容易踩的坑）
+# 4) id 与目录名一致、且整个仓库内唯一
+#    两个模块同 id 会装进同一个 /data/adb/modules/<id>，后装的直接覆盖前一个，
+#    这是会丢东西的事故，所以判 FAIL 而不是 WARN。
+$dirName = Split-Path -Path $Root -Leaf
+$parentName = Split-Path -Path (Split-Path -Path $Root -Parent) -Leaf
+if ($parentName -eq 'modules' -and $prop.ContainsKey('id')) {
+    if ($prop['id'] -ne $dirName) {
+        Add-Result 'WARN' "id 与目录名不一致（目录 $dirName / id $($prop['id'])），不影响运行但容易混淆"
+    }
+    $modsDir = Split-Path -Path (Split-Path -Path $Root -Parent) -Parent
+    $modsDir = Join-Path $modsDir 'modules'
+    $dup = @()
+    if (Test-Path -LiteralPath $modsDir) {
+        foreach ($d in (Get-ChildItem -LiteralPath $modsDir -Directory)) {
+            if ($d.FullName -eq $Root) { continue }
+            $p2 = Join-Path $d.FullName 'module.prop'
+            if (-not (Test-Path -LiteralPath $p2)) { continue }
+            foreach ($l in (Get-Content -LiteralPath $p2 -Encoding UTF8)) {
+                if ($l -match '^\s*id\s*=\s*(.+?)\s*$') {
+                    if ($Matches[1] -eq $prop['id']) { $dup += $d.Name }
+                }
+            }
+        }
+    }
+    if ($dup.Count -gt 0) {
+        Add-Result 'FAIL' "id 与其他模块重复，会互相覆盖：$($prop['id']) 也存在于 $($dup -join ', ')"
+    } else {
+        Add-Result 'OK' "id 在仓库内唯一：$($prop['id'])"
+    }
+}
+
+# 5) 生命周期脚本
+#    MMT 只认这三个名字。写错名字（比如 boot-complete.sh 少了 d）脚本永远不执行，
+#    而且不会有任何报错，是最隐蔽的一类失败。
+if (Test-Path -LiteralPath (Join-Path $Root 'boot-complete.sh')) {
+    Add-Result 'FAIL' '文件名写错：应为 boot-completed.sh（少一个 d），当前文件不会被执行'
+}
+foreach ($n in @('post-fs-data.sh', 'service.sh', 'boot-completed.sh')) {
+    $p = Join-Path $Root $n
+    if (-not (Test-Path -LiteralPath $p)) { continue }
+    $first = Get-Content -LiteralPath $p -TotalCount 1
+    if ($first -notmatch '^#!') {
+        Add-Result 'WARN' "$n 首行不是 shebang（MMT 会自动补，原生 Magisk 模式下会失效）"
+    } else {
+        Add-Result 'OK' "$n 存在，带 shebang"
+    }
+}
+
+# 6) 危险命令扫描（只在明显会毁设备时报警）
+$dangerRules = @(
+    @{ Pattern = '(?m)rm\s+-[a-zA-Z]*[rf][a-zA-Z]*\s+/\s*(\*|$)'; Desc = '删除根目录' },
+    @{ Pattern = '(?m)>\s*/system/'; Desc = '直接重定向写入 /system（只读分区，必然失败）' },
+    @{ Pattern = '(?m)chmod\s+-R\s+777\s+/\s*$'; Desc = '把根目录权限改成 777' }
+)
+$shellFiles = Get-ChildItem -LiteralPath $Root -Recurse -File |
+    Where-Object { $_.Extension -eq '.sh' -and $_.FullName -notlike '*\dist\*' }
+foreach ($f in $shellFiles) {
+    $txt = Get-Content -LiteralPath $f.FullName -Raw
+    foreach ($rule in $dangerRules) {
+        if ($txt -match $rule.Pattern) {
+            Add-Result 'WARN' ("可疑命令（{0}）：{1}" -f $rule.Desc, $f.Name)
+        }
+    }
+}
+
+# 7) 换行符 / BOM（Windows 上最容易踩的坑）
 $scan = Get-ChildItem -LiteralPath $Root -Recurse -File |
     Where-Object { $_.Extension -in @('.sh', '.prop') -or $_.Name -in @('update-binary','updater-script') } |
     Where-Object { $_.FullName -notlike '*\dist\*' -and $_.FullName -notlike '*\tools\*' }
@@ -113,7 +180,7 @@ foreach ($f in $scan) {
 }
 if ($script:fail -eq 0) { Add-Result 'OK' '换行符与 BOM 检查通过（全部 LF、无 BOM）' }
 
-# 5) 输出
+# 8) 输出
 $out | ForEach-Object { Write-Output $_ }
 Write-Output ("--- 检查结束: {0} 项失败, {1} 项警告 ---" -f $script:fail, $script:warn)
 if ($script:fail -gt 0) { exit 1 } else { exit 0 }
