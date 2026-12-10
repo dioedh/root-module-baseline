@@ -1,6 +1,8 @@
-# 模块开发基线 · 单仓多模块
+# Root 模块基础仓库
 
-**真源是仓库**：`github.com/dioedh/magisk-module-baseline`（私有）。本地目录只是 clone 副本，删了、换机器都能 clone 回来。
+Magisk / KernelSU / APatch 模块的地基。不装任何业务，只解决四件事：**骨架对不对、检查拦不拦得住、装机快不快、发布合不合规**。
+
+真源是仓库：`github.com/dioedh/magisk-module-baseline`（私有）。本地目录只是 clone 副本，删了、换机器都能 clone 回来。
 
 ```powershell
 git clone https://github.com/dioedh/magisk-module-baseline.git "D:\工作流目录\模块开发基线"
@@ -8,7 +10,22 @@ git clone https://github.com/dioedh/magisk-module-baseline.git "D:\工作流目�
 
 规矩：**开工前 `git pull`，收工跑 `.\sync.ps1`**。不推就等于没存。
 
-一个私有仓库管所有模块。`模块基线\` 是骨架（复制它），`modules\` 是实际模块，每个模块一个子目录，各自独立版本号。
+---
+
+## 这个仓库是什么
+
+四块拼起来，构成一个模块从创建到发布的完整链路：
+
+| 块 | 位置 | 作用 |
+|---|---|---|
+| **骨架** | `模块基线\` | 结构正确的最小模块（MMT-Extended v3.7），复制它开新模块 |
+| **工具** | `tools\`、`模块基线\tools\`、根目录脚本 | 建模块、检查、打包、装机、发布前检查 |
+| **规范** | 本文件 + `发布规范.md` | 开发约定、发布口径、红线 |
+| **模块** | `modules\` | 实际开发中的模块，每个独立版本号，`modules\*` 不入库 |
+
+一句话：**新模块别从零想结构，直接从这里的骨架起步，照这里的规则检查、装机、发布。**
+
+---
 
 ## 结构
 
@@ -16,6 +33,11 @@ git clone https://github.com/dioedh/magisk-module-baseline.git "D:\工作流目�
 模块开发基线/
 ├─ .editorconfig         编辑器规则：.sh 强制 LF 无 BOM，.ps1 强制 UTF-8 BOM
 ├─ new-module.ps1        从一个 id 建出完整模块（查重 + 复制 + 改清单）
+├─ build-all.ps1         批量打包 modules\ 下所有模块
+├─ sync.ps1              本地与远端同步
+├─ 发布规范.md           发布口径：包内容、主页文案、上传流程、红线
+├─ tools\
+│   └─ release-check.ps1 发布前检查（版本一致性、主页、包体、资产命名）
 ├─ 模块基线\            ← 骨架模板，不要直接改（改了就影响以后所有新模块）
 │   ├─ META-INF\        安装器
 │   ├─ common\          MMT 核心逻辑
@@ -30,9 +52,22 @@ git clone https://github.com/dioedh/magisk-module-baseline.git "D:\工作流目�
 │       └─ deploy.ps1   一键装机（推包 + 安装 + 回读校验）
 ├─ modules\             ← 所有实际模块
 │   └─ <模块名>\        每个模块独立版本号、独立 dist\、独立 tools\check.ps1
-├─ build-all.ps1        批量打包 modules\ 下所有模块
 └─ _上游参考\           MMT-Extended 上游副本（不入库）
 ```
+
+---
+
+## 从零到一个已发布的模块
+
+| 步骤 | 命令 | 说明 |
+|---|---|---|
+| 1. 建模块 | `.\new-module.ps1 -Id mymod -Name "我的模块" ...` | 查重、复制骨架、改清单、跑自检 |
+| 2. 写业务 | 改 `customize.sh`、业务 `.sh`、`system\` | 生命周期脚本按需删，别留空壳 |
+| 3. 检查 | `.\tools\check.ps1` | 打包时也会自动跑，不通过不出包 |
+| 4. 装机 | `.\tools\deploy.ps1 -Activate` | 走 Magisk 官方安装器，约 1 秒 |
+| 5. 发布 | `.\tools\release-check.ps1` → 人工上传 | 口径见 `发布规范.md` |
+
+---
 
 ## 新建一个模块
 
@@ -44,6 +79,8 @@ cd D:\工作流目录\模块开发基线
 脚本会拦三种情况：id 不合法（必须小写字母开头）、仓库里已有同 id（会互相覆盖）、目标目录已存在。建完自动跑一次自检，不通过直接失败。
 
 **不要手动复制骨架**——手复制最容易忘改 id，两个模块同 id 会装进同一个 `/data/adb/modules/<id>`，后装的把前一个覆盖掉。
+
+---
 
 ## 打包
 
@@ -63,6 +100,8 @@ cd ..\..
 - `<id>-<version>.zip.sha256` 完整性校验
 - zip 内附 `build-info.txt`：id / 版本 / 打包时间 / 机器名 / commit，排错时一眼定位
 
+---
+
 ## 装机
 
 ```powershell
@@ -76,6 +115,26 @@ cd .\modules\<模块名>
 
 Magisk 的标准语义是装进 `/data/adb/modules_update`，重启才合并。加 `-Activate` 会先判断模块有没有实质 `system/` 替换：没有就直接合并到 `modules`、删 `update` 标记、拉起 `service.sh`，当场生效；有则拒绝热激活并说明必须重启。**脚本本身绝不重启设备。**
 
+---
+
+## 发布
+
+```powershell
+cd D:\工作流目录\模块开发基线
+.\tools\release-check.ps1 -Module .\modules\<模块名>
+```
+
+检查四类东西：
+
+- `update.json` 与 `module.prop` 的 version / versionCode 是否一致，`zipUrl` 是否指向当前版本
+- README 里有没有出现版本号（主页只写功能）
+- `dist\` 里有没有与版本匹配的 `<id>-<version>.zip`
+- 包内有没有订阅、节点、令牌类文件，有没有混进测试/热更脚本
+
+**只检查，不上传。** 上传要动网络、令牌和 Release 资产，不可逆，一律人工确认后执行。完整的发布口径（主页文案要求、回读校验、红线）见 [`发布规范.md`](发布规范.md)。
+
+---
+
 ## 生命周期脚本
 
 三个脚本名写错就永远不执行，而且不报错，`check.ps1` 会拦 `boot-complete.sh` 这种拼写。
@@ -88,11 +147,15 @@ Magisk 的标准语义是装进 `/data/adb/modules_update`，重启才合并。�
 
 三个脚本里都**不要自己声明** `MODPATH`/`MODDIR`/`MODID`，MMT 安装时会自动注入。
 
+---
+
 ## 版本与提交
 
 - 每个模块版本号**独立递增**，互不影响；每段只用一位数字，超 9 进位（1.9.9 → 2.0.0）
 - 提交信息带模块名：`<模块名>: 修复 xxx`
 - `dist\` 不入库（已 gitignore），要发版就传到 Release
+
+---
 
 ## 开发约定
 
@@ -105,6 +168,8 @@ Magisk 的标准语义是装进 `/data/adb/modules_update`，重启才合并。�
 - **私有库是唯一真源**，本地只是 clone 副本；改完不自动推送。
 - **检测套件自己出缺陷只改套件**，不因此给模块加版本号或重打包。
 - **部署、热更的临时文件用完即清**，`/data/local/tmp` 下那堆备份目录就是这么来的。
+
+---
 
 ## 骨架升级
 
