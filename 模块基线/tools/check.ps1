@@ -180,7 +180,78 @@ foreach ($f in $scan) {
 }
 if ($script:fail -eq 0) { Add-Result 'OK' '换行符与 BOM 检查通过（全部 LF、无 BOM）' }
 
-# 8) 输出
+# 8) 测试/调试/热更脚本不该进包
+#    模块包会被 Magisk 整体落到设备上，包内每个 .sh 都是"会在手机上执行"的代码。
+#    ccb-test.sh / hotload.sh / pack165.ps1 这类文件留在模块根目录，打包就会一起带上去。
+#    只看根目录：子目录里放 lib/、common/ 属于正常结构，递归会大面积误报。
+#    .sh 判 FAIL（会真的上设备执行），.ps1/.py 判 WARN（Windows 侧脚本，进包是浪费不算事故）。
+$rootFiles = @(Get-ChildItem -LiteralPath $Root -File -ErrorAction SilentlyContinue)
+$allowedRootScripts = @(
+    'post-fs-data.sh', 'service.sh', 'boot-completed.sh', 'customize.sh',
+    'uninstall.sh', 'action.sh', 'build.ps1', 'check.ps1'
+)
+$badScriptName = '(?i)(^|[-_.])(test|tests|debug|hotload|pack)([-_.]|$)|^(build|pack)[-_.]?(v?\d+)?\.(ps1|py)$'
+$sec8 = 0
+foreach ($f in $rootFiles) {
+    if ($f.Extension -notin @('.sh', '.ps1', '.py')) { continue }
+    if ($allowedRootScripts -contains $f.Name) { continue }
+    if ($f.Name -match $badScriptName) {
+        $sec8++
+        if ($f.Extension -eq '.sh') {
+            Add-Result 'FAIL' "测试/调试脚本不该进包（会随模块落到设备执行）: $($f.Name)"
+        } else {
+            Add-Result 'WARN' "构建/测试脚本留在模块根目录: $($f.Name)，确认它不会被发布"
+        }
+    }
+}
+if ($sec8 -eq 0) { Add-Result 'OK' '模块根目录无测试/调试/热更脚本残留' }
+
+# 9) description 只写功能，不写版本号
+#    版本信息已经在 version / versionCode 里，写进 description 会在模块卡片上重复，
+#    而且每次升版都要改两处，极易漂移。
+#    判据只看"模块自己的 version 值有没有出现在 description 里"，
+#    不用"任意数字点号"去猜：否则"基于 MMT-Extended v3.7"、"支持 IPv4"、
+#    "监听 8080"、"蓝牙 5.0" 这类合理技术描述会被全判死，误报比漏报更糟。
+if ($prop.ContainsKey('description') -and $prop.ContainsKey('version')) {
+    $desc = $prop['description']
+    $verVal = $prop['version'] -replace '^v', ''
+    if (-not [string]::IsNullOrWhiteSpace($verVal)) {
+        $verPattern = '(?<![\d.])' + [regex]::Escape($verVal) + '(?![\d.])'
+        if ($desc -match $verPattern) {
+            Add-Result 'FAIL' "description 里重复了模块自己的版本号 $verVal，只写功能: $desc"
+        } else {
+            Add-Result 'OK' 'description 未含模块版本号'
+        }
+    }
+    if ($desc.Length -gt 240) {
+        Add-Result 'WARN' "description 过长（$($desc.Length) 字符），模块卡片约 4-5 行，超出会被截断"
+    }
+}
+
+# 10) 安装包只放 dist
+#     .zip 落在模块根目录会被当成模块内容一起打包，体积翻倍且可能被解包进设备。
+$looseZips = @($rootFiles | Where-Object { $_.Extension -eq '.zip' })
+if ($looseZips.Count -gt 0) {
+    Add-Result 'WARN' ("安装包不该放在模块根目录，统一放 dist\: " + (($looseZips | ForEach-Object { $_.Name }) -join ', '))
+}
+
+# 11) 有页面但没有「操作」按钮入口
+#    Magisk/KSU 的「操作」按钮只认 action.sh。有 webroot/ 却没有 action.sh，
+#    等于做了界面没有入口，是实际会踩的坑。
+$hasWebroot = Test-Path -LiteralPath (Join-Path $Root 'webroot')
+$hasAction = Test-Path -LiteralPath (Join-Path $Root 'action.sh')
+if ($hasWebroot -and -not $hasAction) {
+    Add-Result 'WARN' '有 webroot/ 页面但没有 action.sh，「操作」按钮没有入口'
+} elseif ($hasAction) {
+    $firstLine = Get-Content -LiteralPath (Join-Path $Root 'action.sh') -TotalCount 1
+    if ($firstLine -notmatch '^#!') {
+        Add-Result 'WARN' 'action.sh 首行不是 shebang，部分管理器下点「操作」会没反应'
+    } else {
+        Add-Result 'OK' 'action.sh 存在且带 shebang'
+    }
+}
+
+# 12) 输出
 $out | ForEach-Object { Write-Output $_ }
 Write-Output ("--- 检查结束: {0} 项失败, {1} 项警告 ---" -f $script:fail, $script:warn)
 if ($script:fail -gt 0) { exit 1 } else { exit 0 }
