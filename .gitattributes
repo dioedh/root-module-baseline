@@ -7,6 +7,9 @@
 *.go text eol=lf
 *.yaml text eol=lf
 *.html text eol=lf
+.gitignore text eol=lf
+.editorconfig text eol=lf
+.gitattributes text eol=lf
 META-INF/com/google/android/update-binary -text
 META-INF/com/google/android/updater-script -text
 
