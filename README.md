@@ -49,7 +49,8 @@ cd D:\工作流目录\模块开发基线
 
 ```powershell
 cd .\modules\<模块名>
-.\build.ps1              # 自动递增版本后打包
+.\build.ps1              # 打包；在 modules\<模块名>\ 下自动递增版本
+.\build.ps1 -Bump        # 强制递增版本
 .\build.ps1 -NoBump      # 版本不变，原样打包
 
 cd ..\..

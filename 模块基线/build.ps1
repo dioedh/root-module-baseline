@@ -1,7 +1,8 @@
 ﻿# 模块基线 · 一键打包
-# 用法: .\build.ps1            自动递增版本后打包
+# 用法: .\build.ps1            在 modules\ 下自动递增版本后打包；骨架模板目录保持原版本
+#       .\build.ps1 -Bump      强制递增版本（任何目录）
 #       .\build.ps1 -NoBump    不改版本，原样打包
-param([switch]$NoBump, [string]$Root)
+param([switch]$NoBump, [switch]$Bump, [string]$Root)
 
 $ErrorActionPreference = 'Stop'
 if (-not $Root) { $Root = $PSScriptRoot }
@@ -31,7 +32,12 @@ $ver = $prop['version']
 $code = [int]$prop['versionCode']
 
 # ---- 3. 版本递增（每段一位，超 9 进位；versionCode +1）----
-if (-not $NoBump) {
+# 骨架模板自己（不在 modules\ 下）绝不写回版本：否则 clone 出来打一次包，
+# 仓库就多一处未提交改动，"基点"就不再是干净状态。
+# 实际模块 ...\modules\<id> 每次打包自动 +1，符合"改动即递增"。
+$inModule = ($Root -match '\\modules\\[^\\]+$')
+$doBump = (-not $NoBump) -and ($Bump -or $inModule)
+if ($doBump) {
     $parts = @($ver -split '\.')
     $i = $parts.Count - 1
     while ($i -ge 0) {
@@ -47,7 +53,7 @@ if (-not $NoBump) {
     $newLines = foreach ($l in $lines) {
         if ($l -match '^\s*version\s*=') { "version=$ver" }
         elseif ($l -match '^\s*versionCode\s*=') { "versionCode=$code" }
-        elseif ($l.Trim() -ne '') { $l }
+        else { $l }
     }
     # 必须显式写 LF，Set-Content 在 Windows 上会写成 CRLF，刷入后直接坏
     $text = ($newLines -join "`n") + "`n"

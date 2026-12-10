@@ -32,9 +32,12 @@
 ## 打包
 
 ```powershell
-.\build.ps1            # 自动 versionCode +1、version 末段 +1（超 9 进位）
+.\build.ps1            # 打包；在 modules\<模块名>\ 下自动递增版本
+.\build.ps1 -Bump      # 强制递增版本
 .\build.ps1 -NoBump    # 版本不变，只重打包
 ```
+
+> 骨架模板目录（`模块基线\`）自身打包不会改 `module.prop`，保证模板源永远是干净的原版本。
 
 打包时会自动：
 - 先跑 `tools\check.ps1`，失败直接中止；

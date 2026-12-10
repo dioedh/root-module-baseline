@@ -11,3 +11,6 @@ _上游参考/
 # 仓库只装骨架源码。modules\ 下是你的活模块，留在本机就行。
 modules/*
 !modules/.gitkeep
+
+# ---- 本地 Android 工程产物，不入库 ----
+app/
