@@ -1,20 +1,39 @@
-﻿# 一键装机：把打包好的 zip 推到手机并安装，然后回读校验
-# 用法:
-#   .\deploy.ps1                  自动取 dist 下最新的 zip
-#   .\deploy.ps1 -Zip ..\dist\x.zip
-#   .\deploy.ps1 -NoClean         装完不删手机上的临时包
-#   .\deploy.ps1 -Start           装完就地跑 service.sh（不重启设备），并回读进程
+﻿# 一键装机：把 dist 下的 zip 装进手机，走 Magisk 官方安装器
 #
-# 只做安装与校验，绝不重启设备。
+# 用法:
+#   .\deploy.ps1               装最新包（与在 Magisk 里手动刷 zip 完全同一条路径）
+#   .\deploy.ps1 -Activate     装完立刻生效：合并 modules_update、删 update 标记、拉起 service.sh
+#   .\deploy.ps1 -Zip <路径>   指定包
+#   .\deploy.ps1 -NoClean      保留手机上的临时 zip
+#   .\deploy.ps1 -Adb <路径>   指定 adb.exe
+#
+# 为什么坚持走官方安装器：
+#   customize.sh 里有 REPLACE 处理、set_perm_recursive 权限、API/架构校验、
+#   modules_update 中转、update 标记。自己解压落位能快半秒，但模块带 system/
+#   时权限和挂载状态就是错的。这里只压 adb 往返，安装流程一步不省。
+#
+# 关于"生效"：
+#   Magisk 的标准语义是装进 /data/adb/modules_update/<id>，重启时合并进 modules。
+#   -Activate 在电脑侧先判断模块有没有实质 system 替换：
+#     没有 -> 直接合并到 modules、删 update 标记、热启动 service.sh，立刻生效；
+#     有   -> 拒绝热激活并说明必须重启，避免挂载状态与 Magisk 预期不一致。
+#
+# 本脚本绝不重启设备。
+
 param(
     [string]$Zip = '',
+    [switch]$Activate,
     [switch]$NoClean,
-    [switch]$Start,
     [string]$Adb = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
+
+function Now { [DateTime]::Now.ToString('HH:mm:ss.fff') }
+function Step($msg) { Write-Output ("[{0}] {1}" -f (Now), $msg) }
+
+$total = [Diagnostics.Stopwatch]::StartNew()
 
 # ---- 1. 找 adb ----
 if ([string]::IsNullOrWhiteSpace($Adb)) {
@@ -24,8 +43,8 @@ if ([string]::IsNullOrWhiteSpace($Adb)) {
     )
     $Adb = $cands | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
     if (-not $Adb) {
-        $cmd = Get-Command adb -ErrorAction SilentlyContinue
-        if ($cmd) { $Adb = $cmd.Source }
+        $c = Get-Command adb -ErrorAction SilentlyContinue
+        if ($c) { $Adb = $c.Source }
     }
 }
 if (-not $Adb -or -not (Test-Path -LiteralPath $Adb)) { throw '找不到 adb.exe，用 -Adb 指定路径' }
@@ -40,93 +59,119 @@ if ([string]::IsNullOrWhiteSpace($Zip)) {
 }
 if (-not (Test-Path -LiteralPath $Zip)) { throw "找不到包：$Zip" }
 $Zip = (Resolve-Path -LiteralPath $Zip).Path
+$zipSize = [math]::Round((Get-Item -LiteralPath $Zip).Length / 1KB, 1)
 
-# ---- 3. 从 zip 内的 module.prop 取 id/version（以实际产物为准）----
+# ---- 3. 从 zip 内读 module.prop，并判断有没有实质 system 替换 ----
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-try {
-    $za = [IO.Compression.ZipFile]::OpenRead($Zip)
-} catch {
-    throw "不是有效的 zip 文件：$Zip"
-}
+$za = [IO.Compression.ZipFile]::OpenRead($Zip)
 try {
     $entry = $za.Entries | Where-Object { $_.FullName -eq 'module.prop' } | Select-Object -First 1
     if (-not $entry) { throw "zip 里没有 module.prop，不是合法模块：$Zip" }
     $sr = New-Object IO.StreamReader($entry.Open())
     $propText = $sr.ReadToEnd()
     $sr.Dispose()
-} finally {
-    $za.Dispose()
-}
+
+    # 只看 system/ 下除占位文件之外、真正有内容的条目
+    $sysReal = @($za.Entries | Where-Object {
+        $_.FullName -match '^system/' -and
+        $_.FullName -notmatch '/placeholder$' -and
+        $_.Length -gt 0
+    })
+    $hasSystem = ($sysReal.Count -gt 0)
+} finally { $za.Dispose() }
 
 $prop = @{}
 foreach ($l in ($propText -split "`n")) {
     if ($l -match '^\s*([A-Za-z0-9_.-]+)\s*=(.*)$') { $prop[$Matches[1]] = $Matches[2].Trim() }
 }
-$id = $prop['id']
-$ver = $prop['version']
-$code = $prop['versionCode']
+$id = $prop['id']; $ver = $prop['version']; $code = $prop['versionCode']
 if (-not $id) { throw 'module.prop 里没有 id' }
+if ($id -notmatch '^[A-Za-z][A-Za-z0-9_.-]*$') { throw "module.prop 的 id 不合法：$id" }
 
 Write-Output "[目标] $id  $ver (versionCode $code)"
-Write-Output "[包]   $Zip"
+Write-Output "[包]   $(Split-Path $Zip -Leaf)  $zipSize KB"
+Write-Output ("[替换] " + $(if ($hasSystem) { "含 $($sysReal.Count) 个 system 文件，需要重启生效" } else { '无 system 替换，可热激活' }))
 
-# ---- 4. 设备检查 ----
-$devList = @((& $Adb devices 2>&1) | Where-Object { $_ -match 'device\s*$' } | ForEach-Object { $_.Trim() })
-# 只认首行：多设备同时连着时，不猜该装到哪台
-if ($devList.Count -eq 0) { throw '没有已连接的设备（adb devices 为空）' }
-if ($devList.Count -gt 1) {
-    throw ("发现多台设备，请先只连一台：`n  " + ($devList -join "`n  "))
-}
-Write-Output "[设备] $($devList[0])"
-
-# ---- 5. 推送 ----
-$remote = "/data/local/tmp/$id-deploy.zip"
-Write-Output "[推送] -> $remote"
-& $Adb push $Zip $remote 2>&1 | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'adb push 失败' }
-
-# ---- 6. 安装 ----
-Write-Output '[安装] magisk --install-module'
-$install = & $Adb shell "su -c 'magisk --install-module $remote'" 2>&1
-$install | ForEach-Object { Write-Output "  $_" }
-if ($install -match '! |Installation failed|Failed!') { throw '安装器报告失败，检查上面的输出' }
-
-# ---- 7. 回读校验 ----
 $modDir = "/data/adb/modules/$id"
-$real = & $Adb shell "su -c 'cat $modDir/module.prop 2>/dev/null'" 2>&1
-if (-not $real -or $real -match 'No such file') {
-    throw "安装后找不到模块目录：$modDir"
+$updDir = "/data/adb/modules_update/$id"
+$remote = "/data/local/tmp/$id.install.zip"
+
+# ---- 4. 推送 ----
+$tPush = [Diagnostics.Stopwatch]::StartNew()
+& $Adb push $Zip $remote 2>&1 | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    $devs = (& $Adb devices 2>&1) -join "`n"
+    throw "adb push 失败（多设备请先只连一台）。当前设备：`n$devs"
+}
+$tPush.Stop()
+Step ("推送 {0} ms" -f $tPush.ElapsedMilliseconds)
+
+# ---- 5. 安装 + 回读 + 清理，一次 shell 完成 ----
+$tInst = [Diagnostics.Stopwatch]::StartNew()
+$clean = if ($NoClean) { '' } else { "rm -f $remote" }
+# 回读优先 modules，退回 modules_update —— 新装模块文件在 update 目录
+$cmd = "su -c 'magisk --install-module $remote; echo __MB_MARK__; cat $modDir/module.prop 2>/dev/null; echo __MB_UPD__; cat $updDir/module.prop 2>/dev/null; $clean'"
+$out = & $Adb shell $cmd 2>&1
+$tInst.Stop()
+
+$lines = @($out)
+$markIdx = -1; $updIdx = -1
+for ($i = 0; $i -lt $lines.Count; $i++) {
+    if ($lines[$i] -match '__MB_MARK__') { $markIdx = $i }
+    if ($lines[$i] -match '__MB_UPD__') { $updIdx = $i }
+}
+$installLog = if ($markIdx -ge 0) { $lines[0..($markIdx - 1)] } else { $lines }
+$propMain = if ($markIdx -ge 0 -and $updIdx -gt $markIdx) { $lines[($markIdx + 1)..($updIdx - 1)] }
+            elseif ($markIdx -ge 0) { $lines[($markIdx + 1)..($lines.Count - 1)] } else { @() }
+$propUpd = if ($updIdx -ge 0) { $lines[($updIdx + 1)..($lines.Count - 1)] } else { @() }
+
+Step ("安装 {0} ms" -f $tInst.ElapsedMilliseconds)
+
+function Parse-Prop($arr) {
+    $h = @{}
+    foreach ($l in $arr) { if ($l -match '^\s*([A-Za-z0-9_.-]+)\s*=(.*)$') { $h[$Matches[1]] = $Matches[2].Trim() } }
+    return $h
+}
+$rpMain = Parse-Prop $propMain
+$rpUpd = Parse-Prop $propUpd
+
+if (-not $rpMain['version'] -and -not $rpUpd['version']) {
+    $log = ($installLog | Out-String).Trim()
+    throw ("安装后既没有 $modDir 也没有 $updDir 的 module.prop，模块没落位。`n安装器输出：`n$log")
+}
+$seenVer = if ($rpUpd['version']) { $rpUpd['version'] } else { $rpMain['version'] }
+$seenCode = if ($rpUpd['versionCode']) { $rpUpd['versionCode'] } else { $rpMain['versionCode'] }
+if ($seenVer -ne $ver) { throw "版本不一致：期望 $ver，实际 $seenVer" }
+$where = if ($rpUpd['version']) { 'modules_update（待重启合并）' } else { 'modules（已落位）' }
+Step ("校验通过 version=$seenVer versionCode=$seenCode 位置=$where")
+
+# ---- 6. 热激活（可选）----
+$activated = $false
+if ($Activate) {
+    if ($hasSystem) {
+        Write-Output '[激活] 模块含 system 替换，热激活会导致挂载状态与 Magisk 预期不一致'
+        Write-Output '[激活] 已跳过，必须重启设备后才生效（本次不重启）'
+    } else {
+        $tAct = [Diagnostics.Stopwatch]::StartNew()
+        # 完全替换：删掉 modules 里的旧目录（含 update 标记），把 update 目录整体搬过去
+        $act = "set -e; " +
+               "if [ -d $updDir ]; then rm -rf $modDir; mv $updDir $modDir; fi; " +
+               "rm -f $modDir/update; " +
+               "cd $modDir; [ -f service.sh ] && (setsid sh service.sh >/dev/null 2>&1 &) ; " +
+               "echo ACTIVATED"
+        $ao = & $Adb shell "su -c '$act'" 2>&1
+        $tAct.Stop()
+        if (($ao | Out-String) -match 'ACTIVATED') {
+            $activated = $true
+            Step ("热激活 {0} ms（已合并到 modules 并拉起 service.sh）" -f $tAct.ElapsedMilliseconds)
+        } else {
+            Write-Output ('[激活] 失败：' + (($ao | Out-String).Trim()))
+        }
+    }
 }
 
-$rp = @{}
-foreach ($l in $real) {
-    if ($l -match '^\s*([A-Za-z0-9_.-]+)\s*=(.*)$') { $rp[$Matches[1]] = $Matches[2].Trim() }
-}
-if ($rp['version'] -ne $ver) {
-    throw "版本不一致：期望 $ver，实际 $($rp['version'])"
-}
-Write-Output "[校验] 落位正常：$modDir  version=$($rp['version']) versionCode=$($rp['versionCode'])"
-
-# ---- 8. 热启动（可选）：不重启设备，让常驻进程立刻跑起来 ----
-# 默认只装到磁盘、等下次开机生效。测试流程里不方便重启时用 -Start：
-# 模块的 service.sh 一般自带旧实例清理，就地跑一次即可；随后按「命令行里
-# 含模块目录」数进程，>0 说明确实起来了（不依赖具体进程名）。
-if ($Start) {
-    Write-Output '[启动] service.sh（热启动，不重启设备）'
-    & $Adb shell "su -c 'cd $modDir && nohup sh service.sh >/dev/null 2>&1 &'" 2>&1 | Out-Null
-    Write-Output '[等待] 45 秒'
-    Start-Sleep -Seconds 45
-    $cnt = (& $Adb shell "su -c 'ps -A -o ARGS 2>/dev/null | grep -c $modDir'" 2>&1 | Out-String).Trim()
-    $cnt = ($cnt -replace '\D','')
-    if (-not $cnt) { $cnt = '0' }
-    Write-Output "[进程] 命令行含模块目录的进程数：$cnt"
-    if ([int]$cnt -lt 1) { throw '热启动后没有进程在跑，看模块自己的日志' }
-}
-# ---- 9. 清理临时包 ----
-if (-not $NoClean) {
-    & $Adb shell "su -c 'rm -f $remote'" 2>&1 | Out-Null
-    Write-Output '[清理] 已删除手机上的临时包'
-}
-
+$total.Stop()
 Write-Output ''
-Write-Output '安装完成。模块在下次开机生效；要立刻生效用 -Start（本脚本绝不重启设备）。'
+Write-Output ("[完成] {0}  ->  {1}" -f $id, $modDir)
+$state = if ($activated) { '（已热激活，未重启设备）' } elseif ($hasSystem) { '（含 system 替换，重启后生效，未重启设备）' } else { '（已装好，重启后生效；要立刻生效加 -Activate）' }
+Write-Output ("[总耗时] {0:N2} 秒{1}" -f $total.Elapsed.TotalSeconds, $state)

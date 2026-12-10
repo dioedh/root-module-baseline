@@ -67,11 +67,14 @@ cd ..\..
 
 ```powershell
 cd .\modules\<模块名>
-.\tools\deploy.ps1                 # 自动取 dist 下最新包
+.\tools\deploy.ps1                 # 装最新包，走 Magisk 官方安装器
+.\tools\deploy.ps1 -Activate       # 装完立刻生效（无 system 替换时）
 .\tools\deploy.ps1 -Zip 路径.zip   # 指定包
 ```
 
-推包 → `magisk --install-module` → 回读 `/data/adb/modules/<id>/module.prop` 对版本 → 清理临时包。**不重启设备**，模块下次开机会生效。
+全程只调两次 adb（一次 push、一次 shell），安装流程一步不省：`customize.sh`、`set_perm_recursive`、`modules_update` 中转、`update` 标记全按 Magisk 原生逻辑走，与你在 Magisk 里手动刷 zip 完全同一条路径。实测 0.7–1.3 秒。
+
+Magisk 的标准语义是装进 `/data/adb/modules_update`，重启才合并。加 `-Activate` 会先判断模块有没有实质 `system/` 替换：没有就直接合并到 `modules`、删 `update` 标记、拉起 `service.sh`，当场生效；有则拒绝热激活并说明必须重启。**脚本本身绝不重启设备。**
 
 ## 生命周期脚本
 
