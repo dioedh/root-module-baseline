@@ -21,6 +21,7 @@ function Add-Result([string]$level, [string]$msg) {
     switch ($level) {
         'FAIL' { $script:fail++; $out.Add("[FAIL] $msg") }
         'WARN' { $script:warn++; $out.Add("[WARN] $msg") }
+        'SKIP' { $out.Add("[SKIP] $msg") }
         default { $out.Add("[ OK ] $msg") }
     }
 }
@@ -420,19 +421,33 @@ if (Test-Path -LiteralPath $gitCfg) {
 # ---- 8. 提交信息格式 ----
 # 统一成 `<模块名>: 说明`，翻历史时能一眼看出改动属于哪个模块。
 # 仓库里多人多模块并行，格式乱了以后查改动成本会很高；只提示，不拦发布。
-try {
-    $msg = Get-GitUtf8Line -Repo $Module -GitArgs @('log', '-1', '--pretty=%s')
-    if (-not [string]::IsNullOrWhiteSpace($msg)) {
-        if ($msg -match '^[A-Za-z0-9._-]+[:：]\s*\S') {
-            Add-Result 'OK' "提交信息格式: $msg"
+# 三态判定：模块目录不在任何 git 仓库里时，"查不到提交"是常态而不是缺陷——独立目录
+# 开发的模块（打完包就交付、不挂仓库）每次都报 WARN 属于恒定噪声，会掩盖真正的警告。
+# 所以先判断有没有仓库：没有就跳过并说明；在仓库里却取不到提交，才仍然报 WARN。
+$gitRoot = ''
+if (Test-Path -LiteralPath (Join-Path $Module '.git')) {
+    $gitRoot = $Module
+} else {
+    $top = (git -C $Module rev-parse --show-toplevel 2>$null)
+    if ($top) { $gitRoot = ([string]$top).Trim() }
+}
+if (-not $gitRoot) {
+    Add-Result 'SKIP' '提交信息检查已跳过：模块目录不在任何 git 仓库内（独立目录开发，无提交可溯源）'
+} else {
+    try {
+        $msg = Get-GitUtf8Line -Repo $Module -GitArgs @('log', '-1', '--pretty=%s')
+        if (-not [string]::IsNullOrWhiteSpace($msg)) {
+            if ($msg -match '^[A-Za-z0-9._-]+[:：]\s*\S') {
+                Add-Result 'OK' "提交信息格式: $msg"
+            } else {
+                Add-Result 'WARN' "提交信息不是 `<模块名>: 说明` 格式: $msg"
+            }
         } else {
-            Add-Result 'WARN' "提交信息不是 `<模块名>: 说明` 格式: $msg"
+            Add-Result 'WARN' "取不到 git 提交信息（仓库内尚无提交，或 HEAD 不可读）"
         }
-    } else {
-        Add-Result 'WARN' '取不到 git 提交信息（git 返回非零，或该目录不在仓库内）'
+    } catch {
+        Add-Result 'WARN' "取不到 git 提交信息: $($_.Exception.Message)"
     }
-} catch {
-    Add-Result 'WARN' "取不到 git 提交信息: $($_.Exception.Message)"
 }
 
 # ---- 8.5 骨架目录没有被顺手改掉 ----
