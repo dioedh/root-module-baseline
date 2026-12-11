@@ -71,6 +71,13 @@ foreach ($e in $entries) {
     if ($noStr -match '->') {
         $warn.Add("$rel 出现 lambda 箭头，android.jar 无 LambdaMetafactory，javac 会编译失败")
     }
+    # 运行时可观测性：tools/verify.ps1 靠 LSPosed 日志判断"模块有没有被加载、注入到哪个目标"
+    # 入口类里没有 log( ) 调用，装上去日志里一片空白，只能确认 APK 装上了，测不出运行效果
+    if ($noStr -notmatch '\blog\s*\(') {
+        $warn.Add("$rel 没有任何 log( ) 调用，装上去日志里看不到这个模块，测不出是否被加载")
+    } elseif ($noStr -notmatch 'onModuleLoaded\s*\(' -and $noStr -notmatch 'onPackageReady\s*\(') {
+        $warn.Add("$rel 有日志但没有 onModuleLoaded / onPackageReady，只能证明加载过，说不出注入到哪个目标")
+    }
     if ($pkg) {
         if ($e -notmatch "^$([regex]::Escape($pkg))\.") {
             $warn.Add("入口 $e 的包名与 AndroidManifest 的 package ($pkg) 不一致")

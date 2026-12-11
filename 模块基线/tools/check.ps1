@@ -302,7 +302,29 @@ if (Test-Path -LiteralPath $pfd) {
     }
 }
 
-# 14) 输出
+# 14) 动态检测打点是否完整
+#    tools/verify.ps1 靠 run/<stage>.start / .end 判断"这一段跑没跑、卡在哪一步"。
+#    生命周期脚本里没有打点，装上去只能报"未见执行记录"，测不出模块的运行效果。
+#    判 WARN 不判 FAIL：删掉打点模块照样能跑，只是失去动态检测能力。
+$stageMap = @(
+    @('post-fs-data.sh', 'pfd'),
+    @('service.sh', 'svc'),
+    @('boot-completed.sh', 'boot')
+)
+$noMark = @()
+foreach ($sm in $stageMap) {
+    $p = Join-Path $Root $sm[0]
+    if (-not (Test-Path -LiteralPath $p)) { continue }
+    $txt = Get-Content -LiteralPath $p -Raw -Encoding UTF8
+    if ($txt -notmatch ('\b' + [regex]::Escape($sm[1]) + '\.start\b')) { $noMark += $sm[0] }
+}
+if ($noMark.Count -gt 0) {
+    Add-Result 'WARN' ("缺少动态检测打点，装上去测不出运行效果: " + ($noMark -join ', '))
+} else {
+    Add-Result 'OK' '生命周期打点完整，可用 tools/verify.ps1 做运行时检测'
+}
+
+# 15) 输出
 $out | ForEach-Object { Write-Output $_ }
 Write-Output ("--- 检查结束: {0} 项失败, {1} 项警告 ---" -f $script:fail, $script:warn)
 if ($script:fail -gt 0) { exit 1 } else { exit 0 }
