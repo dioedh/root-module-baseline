@@ -17,10 +17,15 @@
 # tools/verify.ps1 靠这里判断"这一段到底跑没跑"：
 #   run/ 下没有任何 pfd.* 文件  -> 这一段从未执行（没重启 / 被禁用 / 没装上）
 #   有 pfd.start 没有 pfd.end   -> 脚本中途退出，或被 10 秒上限强杀
+# 打点写在模块自己的数据目录 /data/adb/<id>/run，不写模块目录：
+# 模块目录升级时整体替换，写里面会丢；那里只放代码。
 # 两次 echo 是纯重定向，微秒级，不占这个阶段的 10 秒预算。
-_RUN=$MODDIR/run
-mkdir -p "$_RUN" 2>/dev/null
-echo "$(date +%s)" > "$_RUN/pfd.start" 2>/dev/null
+_ID=${MODID:-${MODDIR##*/}}
+# id 不合法（比如手动 sh 执行时 $0 不带路径）就整段跳过，不在 /data/adb 下建垃圾目录
+case "$_ID" in [a-z]*) ;; *) _ID='' ;; esac
+_RUN=/data/adb/$_ID/run
+[ -n "$_ID" ] && mkdir -p "$_RUN" 2>/dev/null
+[ -n "$_ID" ] && echo "$(date +%s)" > "$_RUN/pfd.start" 2>/dev/null
 # ---- 打点结束 ----
 
 # 你的逻辑写在下面。默认什么都不做。
@@ -29,5 +34,5 @@ echo "$(date +%s)" > "$_RUN/pfd.start" 2>/dev/null
 # 如果上面用了 exec（进程替换），这行不会执行，verify 会报"未正常结束"，属预期。
 # 想让 exec 也被正确识别，把 exec 换成 命令 & 即可。
 _rc=$?
-echo "$(date +%s) $_rc" > "$_RUN/pfd.end" 2>/dev/null
+[ -n "$_ID" ] && echo "$(date +%s) $_rc" > "$_RUN/pfd.end" 2>/dev/null
 # ---- 打点结束 ----

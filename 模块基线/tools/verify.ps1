@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 装机后运行时检测
-# suite: 2
+# suite: 3
 #
 # 用法:
 #   .\tools\verify.ps1                      # 读 module.prop 的 id，自动选唯一在线设备
@@ -13,10 +13,11 @@
 #   两者互不调用，互不依赖。check 过不代表能跑，verify 过不代表包是对的。
 #
 # 判定依据来自骨架内置的生命周期打点：
-#   每个阶段执行时写 run/<stage>.start 和 run/<stage>.end
+#   每个阶段执行时写 /data/adb/<id>/run/<stage>.start 和 .end
 #     没有 .start        -> 这一段本次开机从未执行
 #     有 .start 无 .end  -> 中途退出，或被 post-fs-data 的 10 秒上限强杀
 #   时间戳早于本次开机时刻 -> 那是上一次开机留下的，本次没跑
+#   写点不在模块目录里：模块目录升级时整体替换，放在里面的运行数据会丢。
 # 如果模块把打点整段删了，本脚本只能说"未见执行记录"，无法定位卡在哪一步。
 #
 # 效果验收走文件协议：模块根目录必须有 verify.sh，每行输出
@@ -92,7 +93,8 @@ function Dev([string]$cmd) {
 
 $modDir = "/data/adb/modules/$Id"
 $updDir = "/data/adb/modules_update/$Id"
-$runDir = "$modDir/run"
+$dataDir = "/data/adb/$Id"      # 模块数据根：打点/日志/缓存都在这，模块目录只放代码
+$runDir = "$dataDir/run"
 
 $rows = New-Object System.Collections.Generic.List[object]
 function Add-Row([string]$level, [string]$stage, [string]$msg) {
@@ -172,7 +174,7 @@ if (-not $hasMain -and -not $hasUpd) {
 
 # ---- 4. 生命周期打点 ----
 $markScript = @'
-R=/data/adb/modules/__ID__/run
+R=/data/adb/__ID__/run
 for s in pfd svc boot; do
   for k in start end; do
     f=$R/$s.$k
@@ -250,7 +252,7 @@ if (-not $hasMain -and -not $hasUpd) {
     } elseif ($mark.Keys.Count -gt 0) {
         Add-Row 'FAIL' '执行' '有过执行记录，但全是上一次开机留下的；本次开机一次都没跑'
     } else {
-        Add-Row 'FAIL' '执行' 'run/ 下没有任何打点：本次开机从未执行（热激活后未重启，或模块目录不可写）'
+        Add-Row 'FAIL' '执行' "run/ 下没有任何打点（$dataDir/run）：本次开机从未执行（热激活后未重启，或该目录不可写）"
     }
 } else {
     # 有阶段跑过，但也有阶段本次没跑 / 没写结束标记，都不算全通过
@@ -334,12 +336,12 @@ echo "__RC__$?"
 }
 
 # ---- 7. 日志 ----
-# 发布规范要求持久数据写到 /data/adb/<id>/ 而不是模块目录，日志通常也在那里。
-# 只扫模块目录的 run/*.log 时，这类模块的日志一条都看不到，只能退回 logcat 碰运气。
+# 模块的持久数据、日志和 run/ 打点都在 /data/adb/<id>/ 下，模块目录里只有代码。
+# 只扫模块目录时，这些记录一条都看不到，只能退回 logcat 碰运气。
 if ($hasMain) {
     $logScript = @'
 logcat -d -t 4000 2>/dev/null | grep -i -- "__ID__" | tail -n 10
-for f in /data/adb/modules/__ID__/run/*.log /data/adb/__ID__/log/*.log /data/adb/__ID__/*.log; do
+for f in /data/adb/__ID__/run/*.log /data/adb/__ID__/log/*.log /data/adb/__ID__/*.log; do
   [ -f "$f" ] && echo "== $f" && tail -n 5 "$f"
 done
 echo "LOGEND"

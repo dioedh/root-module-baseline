@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 2
+# suite: 3
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -415,7 +415,63 @@ if (-not (Test-Path -LiteralPath $featPath)) {
     }
 }
 
-# 17) 输出
+# 17) 落位规范：运行期产物只进 /data/adb/<id>/，不许散落
+#     一个模块只有两个目录跟它有关：模块目录 /data/adb/modules/<id> 放代码，
+#     数据目录 /data/adb/<id> 放打点、日志、缓存。模块目录升级时整体替换，
+#     往里写运行数据等于每次升级都丢一次；写到别处则卸载后没人清理。
+#     下面四类位置最容易留下清不掉的残留，直接判失败。
+$scanSh = @()
+$scanSh += @(Get-ChildItem -LiteralPath $Root -File -Filter *.sh -ErrorAction SilentlyContinue)
+$scanSh += @(Get-ChildItem -LiteralPath $Root -Recurse -File -Filter *.sh -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -notlike '*\common\*' -and $_.FullName -notlike '*\META-INF\*' })
+$scanSh = @($scanSh | Sort-Object FullName -Unique)
+
+$placeFail = @()
+$rules = @(
+    @{ Pat = '(?m)>>?\s*/sdcard';             Desc = '往 /sdcard 写文件' },
+    @{ Pat = '(?m)mkdir\s+(?:-p\s+)?/sdcard';  Desc = '在 /sdcard 建目录' },
+    @{ Pat = '(?m)>>?\s*/storage/';            Desc = '往 /storage 写文件' },
+    @{ Pat = '(?m)mkdir\s+(?:-p\s+)?/storage/'; Desc = '在 /storage 建目录' },
+    @{ Pat = '(?m)>>?\s*/system/';             Desc = '直接写 /system（应走 systemless）' }
+)
+$oldRunMark = @()
+foreach ($f in $scanSh) {
+    $ln = 0
+    foreach ($line in (Get-Content -LiteralPath $f.FullName -Encoding UTF8)) {
+        $ln++
+        $code = ($line -split '#', 2)[0]
+        if ([string]::IsNullOrWhiteSpace($code)) { continue }
+        foreach ($r in $rules) {
+            if ($code -match $r.Pat) { $placeFail += ("{0}:{1} {2}" -f $f.Name, $ln, $r.Desc) }
+        }
+        if ($code -match '\$\{?MODDIR\}?/run') { $oldRunMark += $f.Name }
+    }
+}
+if ($placeFail.Count -gt 0) {
+    Add-Result 'FAIL' ('运行期写到了禁止位置（卸载后最容易留下清不掉的残留）: ' + ($placeFail -join '；'))
+} else {
+    Add-Result 'OK' '未发现向 /sdcard、/storage、/system 直接写入'
+}
+
+if ($oldRunMark.Count -gt 0) {
+    Add-Result 'WARN' ('打点仍写在模块目录：' + (($oldRunMark | Sort-Object -Unique) -join '、') + '（应改成 /data/adb/<id>/run，模块目录升级会整体替换）')
+} else {
+    Add-Result 'OK' '打点写在模块数据目录，不在模块目录里'
+}
+
+# /data/local/tmp 只适合一次性的临时文件：整个脚本出现过、却没有任何对应删除，提示一下
+$tmpFiles = @()
+foreach ($f in $scanSh) {
+    $t = Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8
+    if ($t -match '/data/local/tmp' -and $t -notmatch 'rm[^\n]*/data/local/tmp') { $tmpFiles += $f.Name }
+}
+if ($tmpFiles.Count -gt 0) {
+    Add-Result 'WARN' ('这些脚本用了 /data/local/tmp 但没有对应删除：' + (($tmpFiles | Sort-Object -Unique) -join '、') + '（临时文件用完必须清）')
+} else {
+    Add-Result 'OK' '/data/local/tmp 未被长期占用'
+}
+
+# 18) 输出
 $out | ForEach-Object { Write-Output $_ }
 Write-Output ("--- 检查结束: {0} 项失败, {1} 项警告 ---" -f $script:fail, $script:warn)
 if ($script:fail -gt 0) { exit 1 } else { exit 0 }

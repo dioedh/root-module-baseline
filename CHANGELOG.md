@@ -6,6 +6,11 @@
 
 ## 2026-12-11
 
+- 落位规范：模块所有运行期产物收进 `/data/adb/<id>/`——打点进 `run/`、日志进 `log/`、缓存和配置同理，模块目录只放代码。三个生命周期脚本的打点从 `$MODDIR/run` 迁到 `/data/adb/<id>/run`，`verify.ps1` 跟着改读取位置；`uninstall.sh` 卸载时把整个数据目录删掉，带保留名护栏，防止 id 取空时误删系统目录
+- `check.ps1` 新增落位检查：往 `/sdcard`、`/storage/emulated` 写文件或建目录、直接写 `/system` 判失败；`/data/local/tmp` 用了不删、打点仍写回模块目录给警告
+- 发布规范第 8 节重写为"文件落位：一个模块一个数据目录"，写明两个位置各放什么、哪几类写法直接被拦；第 9 节对照表补一行
+- zip 线 `suite` 升到 3：打点位置变了，旧模块不同步新版 `verify.ps1` 就读不到打点
+
 - zip 线 `verify.ps1` 执行段修两处误报：① 常驻模块的 `service.sh` 永远不写 `svc.end`（模板注释自己写着"这是设计如此"），旧实现把它算"中途退出"降级为提示，导致每个常驻模块每次检测都白挂一条警告；现在 `svc` 缺结束标记按"常驻运行"正常处理，只对 `post-fs-data` / `boot-completed` 判中途退出。② 模块按需只保留 `service.sh` 是合法形态，旧实现却把它没写的 `post-fs-data.sh` / `boot-completed.sh` 也算进"本次未执行"，现在只判模块里确实存在的阶段
 - 修 `MODDIR` 前提错误：README 原写"三个脚本里不要自己声明 MODDIR，MMT 会注入"，但实测 Magisk 原生模式启动时**不注入**（`/proc/<pid>/environ` 里只有 `PWD=/`），而骨架三个模板自己用的就是兜底写法 `: "${MODDIR:=${0%/*}}"`，文档否掉了自己的模板。README 改为按 MMT / 原生两种模式分别说明，模板不动；`check.ps1` 第 12 项把兜底写法判 OK，裸赋值 `MODDIR=${0%/*}` 仍判 WARN（会把注入值覆盖掉）并提示改成兜底，硬编码绝对路径仍判 FAIL
 - zip 线 `verify.ps1` 进程段改查 `ARGS`：原来只查 `ps -A -o PID,NAME`，而 zip 型模块的常驻进程 NAME 是 `sh` / `busybox`，模块名只在命令行里，导致这一段对这类模块**永远 SKIP**，等于没测。现在先查 `PID,ARGS`，取不到再退回 `PID,NAME`

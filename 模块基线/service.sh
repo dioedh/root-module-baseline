@@ -14,9 +14,13 @@
 : "${MODPATH:=$MODDIR}"
 
 # ---- 动态检测：进入打点（整段可删，删掉不影响模块运行）----
-_RUN=$MODDIR/run
-mkdir -p "$_RUN" 2>/dev/null
-echo "$(date +%s)" > "$_RUN/svc.start" 2>/dev/null
+# 写在模块自己的数据目录 /data/adb/<id>/run，不写模块目录（升级会整体替换）。
+_ID=${MODID:-${MODDIR##*/}}
+# id 不合法（比如手动 sh 执行时 $0 不带路径）就整段跳过，不在 /data/adb 下建垃圾目录
+case "$_ID" in [a-z]*) ;; *) _ID='' ;; esac
+_RUN=/data/adb/$_ID/run
+[ -n "$_ID" ] && mkdir -p "$_RUN" 2>/dev/null
+[ -n "$_ID" ] && echo "$(date +%s)" > "$_RUN/svc.start" 2>/dev/null
 # ---- 打点结束 ----
 
 # 你的逻辑写在下面。默认什么都不做。
@@ -26,5 +30,5 @@ echo "$(date +%s)" > "$_RUN/svc.start" 2>/dev/null
 # 这是设计如此：verify 只把 svc.start 当"启动过"的证据，
 # 有没有真在跑靠进程和功能探针判断，不靠这个 end。
 _rc=$?
-echo "$(date +%s) $_rc" > "$_RUN/svc.end" 2>/dev/null
+[ -n "$_ID" ] && echo "$(date +%s) $_rc" > "$_RUN/svc.end" 2>/dev/null
 # ---- 打点结束 ----

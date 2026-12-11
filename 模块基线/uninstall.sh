@@ -5,7 +5,18 @@
 # 下面按模块目录名取 id，取不到就跳过。
 # ---------------------------------------------------------------------------
 _modid=${MODPATH##*/}
+
+# 保留名护栏：_modid 取空或取到系统目录名时一律跳过，
+# 避免 rm -rf /data/adb/ 这种灾难。
+case "$_modid" in
+    ""|modules|modules_update|service.d|lspd|adb|mh|bin|magisk) _modid='' ;;
+esac
+
 [ -n "$_modid" ] && rm -f "/data/adb/service.d/$_modid-boot-completed.sh" "/data/adb/service.d/$_modid-uninstall.sh" 2>/dev/null
+
+# 数据目录：模块所有运行期产物（打点、日志、缓存）都在 /data/adb/<id>/，
+# 卸载时整目录删掉，模块目录之外不留任何东西。
+[ -n "$_modid" ] && rm -rf "/data/adb/$_modid" 2>/dev/null
 
 # Don't modify anything after this
 if [ -f $INFO ]; then
