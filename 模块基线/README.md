@@ -12,6 +12,7 @@
 ├─ customize.sh                   安装期配置：REPLACE 列表、MINAPI、set_permissions()
 ├─ module.prop                    模块身份：id/name/version/versionCode/author/description
 ├─ uninstall.sh                   卸载时回收文件，别动
+├─ verify.sh                      效果验收脚本，按「名称|OK|说明」报告结果（每个模块必须改）
 ├─ system/                        要覆盖到 /system 的文件（systemless）
 ├─ zygisk/                        Zygisk 模块文件（不用就留 placeholder）
 ├─ build.ps1                      一键打包
@@ -129,7 +130,7 @@ Magisk 装完是进 `modules_update`，重启才合并。`-Activate` 对无实�
 | 启用 | 有没有被禁用或卡在待重启 | `disable` / `remove` / `update` 三个标记文件 |
 | 执行 | 生命周期脚本跑没跑、卡在哪一步 | 骨架打点文件 `run/<stage>.start` 与 `.end` |
 | 进程 | daemon 是否存活 | `ps` 里名字含 id 的进程（仅参考，改名或秒退属正常） |
-| 功能 | 功能到底可不可用 | 根目录 `verify.sh` 的退出码与输出 |
+| 功能 | 功能到底可不可用 | 根目录 `verify.sh` 输出的「名称\|OK\|说明」 |
 | 日志 | 最近有没有异常 | `logcat` 过滤 + `run/*.log` 尾部 |
 
 **打点机制**：三个生命周期脚本在进入和退出时各写一个时间戳文件到 `run/`。
@@ -140,16 +141,23 @@ Magisk 装完是进 `modules_update`，重启才合并。`-Activate` 对无实�
 
 光看进程判断不了这些：脚本执行完就退出，进程常常秒退，`ps` 抓不到。时序只能靠打点。所以**生命周期脚本里那两段打点不要删**，删了 `verify.ps1` 只能报"未见执行记录"，说不出卡在哪一步。
 
-**功能探针**：骨架不知道你的模块"功能正常"长什么样，只有你知道。在模块根目录放一个 `verify.sh`：
+**效果验收**：骨架不知道你的模块"功能正常"长什么样，只有你知道。所以模块根目录必须有 `verify.sh`，按固定格式报告结果：
 
 ```sh
 #!/system/bin/sh
-# 返回 0 = 正常，非 0 = 异常，输出会被 verify.ps1 原样带回电脑显示
-curl -s --max-time 3 http://127.0.0.1:1080/ >/dev/null || { echo "内核端口 1080 不通"; exit 1; }
-echo "内核端口正常"
+# 每行一个检查项：名称|OK|说明   或   名称|FAIL|说明
+# 退出码：0 = 全部通过；非 0 = 有失败
+
+if [ -r "$MODDIR/module.prop" ]; then
+    echo "模块文件|OK|module.prop 可读"
+else
+    echo "模块文件|FAIL|module.prop 读不到"
+fi
 exit 0
 ```
 
-`verify.ps1` 会把它推到 `/data/local/tmp` 执行，注入 `MODDIR` / `MODPATH` / `MODID`，跑完删除。没有 `verify.sh` 时该段判"跳过"，不会伪报通过。
+`verify.ps1` 会把它推到 `/data/local/tmp` 执行，注入 `MODDIR` / `MODPATH` / `MODID`，跑完删除。**检查什么内容骨架不管**——什么在不在、什么值对不对、请求通不通，只要能得出是/否就行，骨架只认格式。
 
-结论只给一句人话，例如「模块已安装、已启用，本次开机正常执行，功能探针通过」，或直接指出「`service.sh` 未执行」。
+缺这个文件，或者一条符合格式的输出都没有，`check.ps1` 判失败、直接打不出包，`verify.ps1` 判"功能未验收"。
+
+结论只给一句人话，例如「模块已安装、已启用，本次开机正常执行，功能验收通过」，或直接指出「`service.sh` 未执行」。

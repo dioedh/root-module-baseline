@@ -23,7 +23,12 @@ git clone https://github.com/dioedh/root-module-baseline.git "D:\工作流目录
 | **规范** | 本文件 + `发布规范.md` | 开发约定、发布口径、红线 |
 | **模块** | `modules\` | 实际开发中的模块，每个独立版本号，`modules\*` 不入库 |
 
-两条骨架线产物不同、构建链不同、检查点不同，**互不复用**：`模块基线\` 是 zip + 生命周期脚本，`LSP骨架\` 是 apk + aapt2/javac/d8 构建链。别把一边的文件复制到另一边。
+两条骨架线产物不同、构建链不同、检查点不同、**验收协议也不同**，完全互不复用：
+
+- `模块基线\` —— zip + 生命周期脚本，效果验收靠模块根目录的 `verify.sh` 输出
+- `LSP骨架\` —— apk + aapt2/javac/d8 构建链，效果验收靠入口类 `log()` 落到 LSPosed 日志
+
+各自的检查脚本、检测脚本、验收协议都只属于自己那一侧，互相误用会直接报错（找不到对方的必备文件）。别把一边的文件复制到另一边。
 
 一句话：**新模块别从零想结构，直接从这里的骨架起步，照这里的规则检查、装机、发布。**
 
@@ -48,6 +53,7 @@ git clone https://github.com/dioedh/root-module-baseline.git "D:\工作流目录
 │   ├─ post-fs-data.sh  开机最早期（阻塞，上限约 10 秒）
 │   ├─ service.sh       开机后期常驻
 │   ├─ boot-completed.sh 开机完成之后
+│   ├─ verify.sh        效果验收脚本，按「名称|OK|说明」报告结果
 │   ├─ build.ps1        单模块打包
 │   └─ tools\
 │       ├─ check.ps1    打包前检查（每个模块各一份，互不影响）
@@ -73,7 +79,7 @@ git clone https://github.com/dioedh/root-module-baseline.git "D:\工作流目录
 | 步骤 | 命令 | 说明 |
 |---|---|---|
 | 1. 建模块 | `.\new-module.ps1 -Id mymod -Name "我的模块" ...` | 查重、复制骨架、改清单、跑自检 |
-| 2. 写业务 | 改 `customize.sh`、业务 `.sh`、`system\` | 生命周期脚本按需删，别留空壳 |
+| 2. 写业务 | 改 `customize.sh`、业务 `.sh`、`system\`、`verify.sh` | 生命周期脚本按需删；`verify.sh` 必须改成你自己的检查，否则打不出包 |
 | 3. 检查 | `.\tools\check.ps1` | 打包时也会自动跑，不通过不出包 |
 | 4. 装机 | `.\tools\deploy.ps1 -Activate` | 走 Magisk 官方安装器，约 1 秒 |
 | 5. 验证 | `.\tools\verify.ps1` | 动态检测：到底跑了没、卡在哪一步、功能可用否 |
@@ -90,7 +96,7 @@ cd .\LSP骨架
 .\build.ps1            # 出 dist\lsp-baseline.apk
 .\build.ps1 -Run       # 构建完直接装机
 .\build.ps1 -Clean     # 先清 build\
-.\tools\verify.ps1     # 装完验：框架状态 / 是否入库 / 加载证据
+.\tools\verify.ps1     # 装完验：框架状态 / 是否入库 / 加载证据 / 功能验收
 ```
 
 用的是官方 **Modern Xposed API 102**，与本机 LSPosed v2.2.x 的框架 API 等级对齐，不是老的 XposedBridge 82。改包名时必须同时改 `AndroidManifest.xml`、`java\` 包目录、`META-INF\xposed\java_init.list` 三处——少改一处框架会**静默不加载**，不报错。
@@ -160,12 +166,12 @@ Magisk 的标准语义是装进 `/data/adb/modules_update`，重启才合并。�
 ```powershell
 cd .\modules\<模块名>
 .\tools\verify.ps1              # 六段：安装 / 启用 / 执行 / 进程 / 功能 / 日志
-.\tools\verify.ps1 -NoProbe     # 跳过功能探针
+.\tools\verify.ps1 -NoProbe     # 跳过效果验收段
 ```
 
 **为什么必须靠打点**：shell 脚本执行完就退出，进程常常秒退，`ps` 抓不到。所以骨架在三个生命周期脚本的进入和退出各写一个时间戳到 `run/`——一个都没有＝本次开机从没执行；有 `.start` 没 `.end`＝中途退出或被 10 秒上限强杀。只靠进程和日志，永远说不出"卡在第几步"。
 
-**功能效果靠探针**：骨架不知道你的模块功能正常长什么样。模块根目录放 `verify.sh`，返回 0 算正常、非 0 算异常，输出原样带回电脑。
+**效果验收靠协议，不靠猜**：骨架不知道你的模块功能正常长什么样，所以不预设任何检查项，只要求模块按固定格式自报——`verify.sh` 每行输出 `名称|OK|说明` 或 `名称|FAIL|说明`，退出码 0 表示全部通过。缺这个文件、或一条格式行都没有，`check.ps1` 判失败直接打不出包，`verify.ps1` 判"功能未验收"。
 
 LSP 型的验证逻辑不同（没有 shell 生命周期），读的是框架状态和 LSPosed 自己的模块日志，见 [`LSP骨架\README.md`](LSP骨架/README.md)。
 

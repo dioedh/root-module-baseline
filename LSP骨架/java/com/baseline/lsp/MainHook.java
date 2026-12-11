@@ -35,9 +35,9 @@ public class MainHook extends XposedModule {
      */
     @Override
     public void onModuleLoaded(ModuleLoadedParam param) {
-        log(Log.INFO, TAG, "loaded in " + param.getProcessName()
+        log(Log.INFO, TAG, "加载|OK|进程 " + param.getProcessName()
                 + " api=" + getApiVersion()
-                + " (systemServer=" + param.isSystemServer() + ")");
+                + " systemServer=" + param.isSystemServer());
     }
 
     /** 作用域命中的包被加载时调用。要挂 hook 就在这里，骨架本身不挂任何目标。 */
@@ -62,7 +62,7 @@ public class MainHook extends XposedModule {
      */
     @Override
     public void onPackageReady(PackageReadyParam param) {
-        log(Log.INFO, TAG, "package ready: " + param.getPackageName());
+        log(Log.INFO, TAG, "注入|OK|已就绪 " + param.getPackageName());
     }
 
     /**

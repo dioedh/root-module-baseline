@@ -71,12 +71,14 @@ foreach ($e in $entries) {
     if ($noStr -match '->') {
         $warn.Add("$rel 出现 lambda 箭头，android.jar 无 LambdaMetafactory，javac 会编译失败")
     }
-    # 运行时可观测性：tools/verify.ps1 靠 LSPosed 日志判断"模块有没有被加载、注入到哪个目标"
-    # 入口类里没有 log( ) 调用，装上去日志里一片空白，只能确认 APK 装上了，测不出运行效果
-    if ($noStr -notmatch '\blog\s*\(') {
-        $warn.Add("$rel 没有任何 log( ) 调用，装上去日志里看不到这个模块，测不出是否被加载")
-    } elseif ($noStr -notmatch 'onModuleLoaded\s*\(' -and $noStr -notmatch 'onPackageReady\s*\(') {
-        $warn.Add("$rel 有日志但没有 onModuleLoaded / onPackageReady，只能证明加载过，说不出注入到哪个目标")
+    # 运行时可观测性 + 效果验收：入口类必须按「名称|OK|说明」输出验收结果，
+    # tools/verify.ps1 从 LSPosed 日志里捞这个格式，判定模块到底可不可用。
+    # 判失败而不是警告：没有协议输出，装上去只能确认 APK 装了，功能完全无法验收。
+    # 协议串本身就在字符串字面量里，不能用剔过字符串的 $noStr；
+    # 但必须剔掉注释，否则注释里留个示例就能把"没实现"掩盖过去。
+    $noComment = $text -replace '(?s)/\*.*?\*/', '' -replace '(?m)//.*$', ''
+    if ($noComment -notmatch '\|(?:OK|FAIL)\|') {
+        $fail.Add("$rel 没有按「名称|OK|说明」输出验收结果，装上去无法判定功能是否可用")
     }
     if ($pkg) {
         if ($e -notmatch "^$([regex]::Escape($pkg))\.") {

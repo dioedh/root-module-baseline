@@ -6,15 +6,19 @@
 #   .\tools\verify.ps1 -Login                # 额外验证 scope 内目标应用是否正在运行
 #   .\tools\verify.ps1 -Json                 # 机器可读输出
 #
-# 与 check.ps1 的分工同 zip 型：
-#   check.ps1  = 打包前静态检查（manifest / java_init.list / module.prop / scope.list 一致性）
-#   verify.ps1 = 装机后动态检测（框架状态 / 是否入库 / 是否被加载 / 目标进程）
+# 分工（本目录自成一套，不与其他骨架共用任何脚本或格式）：
+#   check.ps1  = 构建前静态检查（manifest / java_init.list / module.prop / scope.list 一致性）
+#   verify.ps1 = 装机后动态检测（框架状态 / 是否入库 / 是否被加载 / 效果验收 / 目标进程）
+#
+# 效果验收走日志协议：模块用 log() 输出「名称|OK|说明」或「名称|FAIL|说明」，
+# 本脚本从 modules_*.log 里捞出来逐条判定。这个格式只属于本线；
+# 另一条骨架的 shell 验收脚本与这里的日志协议互不适用，不要混用。
 #
 # 判定依据（LSPosed 没有 shell 生命周期，只能靠框架自身状态和日志）：
 #   1) lspctl --json status  -> 框架守护进程是否在跑、API 等级
 #   2) pm list packages      -> 模块 APK 是否真的装上了
 #   3) modules_config.db     -> 模块是否被框架登记（只读 grep，不写库）
-#   4) modules_*.log         -> 模块是否在某个进程里真的执行过（log() 输出落点）
+#   4) modules_*.log         -> 模块是否在某个进程里真的执行过、自报的效果成没成
 #   5) pidof <scope 内包名>  -> 目标应用是否正在运行（-Login 才做）
 #
 # 一条重要区分：
@@ -180,11 +184,12 @@ $logDir = '/data/adb/lspd/log'
 $lastTarget = ''
 $lastTime = ''
 $hitCount = 0
+$probeItems = @()
 if ($hasCtl -and $daemon) {
     $logScript = @'
 D=/data/adb/lspd/log
 if [ -d "$D" ]; then
-  grep -ah -- "__PKG__" "$D"/modules_*.log 2>/dev/null | tail -n 3
+  grep -ah -- "__PKG__" "$D"/modules_*.log 2>/dev/null | tail -n 200
 fi
 echo "LOGEND"
 '@ -replace '__PKG__', $Pkg
@@ -198,6 +203,12 @@ echo "LOGEND"
         $brief = if ($lastLine.Length -gt 110) { $lastLine.Substring($lastLine.Length - 110) } else { $lastLine }
         Add-Row 'PASS' '执行' "日志中命中 $hitCount 条，最近：$lastTime"
         Add-Row 'PASS' '日志' $brief.Trim()
+        # 日志里按「名称|OK|说明」输出的行即验收记录，其余行只作证据
+        foreach ($line in $logLines) {
+            if ($line -match '([^|\s]+)\|(OK|FAIL)\|([^|]*)$') {
+                $probeItems += [pscustomobject]@{ Name = $Matches[1]; Good = ($Matches[2] -eq 'OK'); Msg = $Matches[3].Trim() }
+            }
+        }
     } else {
         if ($installed -match "package:$([regex]::Escape($Pkg))") {
             Add-Row 'WARN' '执行' "日志里没有 $Pkg 的记录：作用域内的应用从上次开机后没启动过（打开一次再看），或在管理器里没勾选启用"
@@ -209,7 +220,25 @@ echo "LOGEND"
     Add-Row 'SKIP' '执行' '框架不可用，跳过'
 }
 
-# ---- 5. scope 内目标进程（-Login 才做）----
+# ---- 5. 功能验收（日志里的协议行）----
+if (-not ($hasCtl -and $daemon)) {
+    Add-Row 'SKIP' '功能' '框架不可用，跳过'
+} elseif (-not ($installed -match "package:$([regex]::Escape($Pkg))")) {
+    Add-Row 'SKIP' '功能' '模块未安装，跳过'
+} elseif ($probeItems.Count -eq 0) {
+    Add-Row 'FAIL' '功能' '模块没有按「名称|OK|说明」输出验收结果，功能未验收'
+} else {
+    $bad = @($probeItems | Where-Object { -not $_.Good })
+    $names = (@($probeItems | ForEach-Object { $_.Name }) | Select-Object -Unique) -join '、'
+    if ($bad.Count -gt 0) {
+        $detail = ($bad | Select-Object -First 3 | ForEach-Object { "$($_.Name)：$($_.Msg)" }) -join '；'
+        Add-Row 'FAIL' '功能' ("{0} 条记录中 {1} 条失败：{2}" -f $probeItems.Count, $bad.Count, $detail)
+    } else {
+        Add-Row 'PASS' '功能' ("{0} 条记录全部通过：{1}" -f $probeItems.Count, $names)
+    }
+}
+
+# ---- 6. scope 内目标进程（-Login 才做）----
 if ($Login) {
     $live = @()
     if ($scopes.Count -gt 0) {
@@ -237,12 +266,17 @@ echo "PGEND"
     }
 }
 
-# ---- 6. 结论 ----
+# ---- 7. 结论 ----
 $fails = @($rows | Where-Object { $_.Level -eq 'FAIL' })
 $warns = @($rows | Where-Object { $_.Level -eq 'WARN' })
 
 $verdict = if ($fails.Count -eq 0 -and $warns.Count -eq 0) {
-    '框架正常、模块已入库被加载，日志有输出'
+    $probeRow = $rows | Where-Object { $_.Stage -eq '功能' } | Select-Object -First 1
+    if ($probeRow -and $probeRow.Level -eq 'PASS') {
+        '框架正常、模块已加载，功能验收通过'
+    } else {
+        '框架正常、模块已加载（功能未验收）'
+    }
 } elseif ($fails.Count -gt 0) {
     '有问题：' + (($fails | ForEach-Object { "$($_.Stage) - $($_.Msg)" }) -join '；')
 } else {

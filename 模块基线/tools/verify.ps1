@@ -18,9 +18,11 @@
 #   时间戳早于本次开机时刻 -> 那是上一次开机留下的，本次没跑
 # 如果模块把打点整段删了，本脚本只能说"未见执行记录"，无法定位卡在哪一步。
 #
-# 功能效果靠模块根目录的 verify.sh 探针（可选）：
-#   存在即执行，返回 0 视为功能正常，非 0 视为异常，输出原样带回。
-#   骨架不知道每个模块的功能语义，只有模块自己知道"什么算跑通了"。
+# 效果验收走文件协议：模块根目录必须有 verify.sh，每行输出
+#   「名称|OK|说明」 或 「名称|FAIL|说明」，退出码 0 表示全部通过。
+# 这个格式只属于本线（zip 型）。另一条骨架（apk 型）走日志协议，
+# 它的检测脚本和格式在这里一律不适用，不要混用，也不要照着改过去。
+# 骨架不知道每个模块的功能语义，所以不预设任何检查项，只认格式。
 #
 # 本脚本只读设备，唯一写操作是推送探针到 /data/local/tmp 并在结束后删除。
 # 绝不重启设备。
@@ -248,11 +250,13 @@ if (-not $hasMain) {
 }
 
 # ---- 6. 功能探针 ----
+# 结果协议：模块根目录的 verify.sh 每行输出 名称|OK|说明 或 名称|FAIL|说明，退出码 0 表示全通过。
+# 骨架只认这个格式，不关心检查了什么内容——通用性靠协议，不靠预设模块类型。
 $probe = Join-Path $Root 'verify.sh'
 if ($NoProbe) {
     Add-Row 'SKIP' '功能' '已用 -NoProbe 跳过'
 } elseif (-not (Test-Path -LiteralPath $probe)) {
-    Add-Row 'SKIP' '功能' '模块根目录没有 verify.sh（可选，建议补一个：真正验证功能是否可用）'
+    Add-Row 'FAIL' '功能' '模块根目录没有 verify.sh，功能效果未验收'
 } elseif (-not $hasMain) {
     Add-Row 'SKIP' '功能' '未安装，跳过'
 } else {
@@ -274,13 +278,29 @@ echo "__RC__$?"
         if ($line -match '^__RC__(\d+)$') { $rc = [int]$Matches[1]; continue }
         if ($line.Trim()) { $body.Add($line.Trim()) }
     }
-    $tail = if ($body.Count -gt 0) { ($body | Select-Object -Last 4) -join ' | ' } else { '（无输出）' }
-    if ($null -eq $rc) {
-        Add-Row 'FAIL' '功能' "探针没有返回退出码，可能被强杀：$tail"
-    } elseif ($rc -eq 0) {
-        Add-Row 'PASS' '功能' "verify.sh 返回 0：$tail"
+
+    # 只认 "名称|OK|说明" 与 "名称|FAIL|说明"，其余输出一律忽略（模块可以随便打调试信息）
+    $items = @()
+    foreach ($line in $body) {
+        if ($line -match '^\s*([^|]+?)\s*\|\s*(OK|FAIL)\s*\|\s*(.*)$') {
+            $items += [pscustomobject]@{ Name = $Matches[1]; Good = ($Matches[2] -eq 'OK'); Msg = $Matches[3].Trim() }
+        }
+    }
+
+    if ($items.Count -eq 0) {
+        $tail = if ($body.Count -gt 0) { ($body | Select-Object -Last 3) -join ' | ' } else { '（无输出）' }
+        Add-Row 'FAIL' '功能' "verify.sh 没有按约定输出「名称|OK|说明」，功能未验收：$tail"
     } else {
-        Add-Row 'FAIL' '功能' "verify.sh 返回 $rc：$tail"
+        $bad = @($items | Where-Object { -not $_.Good })
+        $names = ($items | ForEach-Object { $_.Name }) -join '、'
+        if ($bad.Count -gt 0) {
+            $detail = ($bad | Select-Object -First 3 | ForEach-Object { "$($_.Name)：$($_.Msg)" }) -join '；'
+            Add-Row 'FAIL' '功能' ("{0} 项中 {1} 项失败：{2}" -f $items.Count, $bad.Count, $detail)
+        } elseif ($null -ne $rc -and $rc -ne 0) {
+            Add-Row 'FAIL' '功能' ("{0} 项都报 OK，但脚本退出码是 {1}，前后矛盾" -f $items.Count, $rc)
+        } else {
+            Add-Row 'PASS' '功能' ("{0} 项全部通过：{1}" -f $items.Count, $names)
+        }
     }
 }
 
@@ -312,9 +332,9 @@ $warns = @($rows | Where-Object { $_.Level -eq 'WARN' })
 $verdict = if ($fails.Count -eq 0 -and $warns.Count -eq 0) {
     $probeRow = $rows | Where-Object { $_.Stage -eq '功能' } | Select-Object -First 1
     if ($probeRow -and $probeRow.Level -eq 'PASS') {
-        '模块已安装、已启用，本次开机正常执行，功能探针通过'
+        '模块已安装、已启用，本次开机正常执行，功能验收通过'
     } else {
-        '模块已安装、已启用，本次开机正常执行（未提供 verify.sh，功能效果未验证）'
+        '模块已安装、已启用，本次开机正常执行（功能未验收）'
     }
 } elseif ($fails.Count -gt 0) {
     '有问题：' + (($fails | ForEach-Object { "$($_.Stage) - $($_.Msg)" }) -join '；')

@@ -324,7 +324,27 @@ if ($noMark.Count -gt 0) {
     Add-Result 'OK' '生命周期打点完整，可用 tools/verify.ps1 做运行时检测'
 }
 
-# 15) 输出
+# 15) 效果验收脚本 verify.sh
+#    骨架只校验协议，不校验内容：文件必须在，且至少有一条「名称|OK|说明」格式的输出。
+#    没有它，装上去只能证明"模块跑起来了"，证明不了"功能可用"。
+#    注释行不算，避免交个只带说明的空壳也能过。
+$probePath = Join-Path $Root 'verify.sh'
+if (-not (Test-Path -LiteralPath $probePath)) {
+    Add-Result 'FAIL' '缺少 verify.sh：装上去无法验收功能效果（从 模块基线 取模板，按格式写自己的检查）'
+} else {
+    $ptxt = Get-Content -LiteralPath $probePath -Raw -Encoding UTF8
+    $pLines = @($ptxt -split "`n" | Where-Object { $_ -match '^\s*[^#\s][^|]*\|(OK|FAIL)\|' })
+    if ($pLines.Count -eq 0) {
+        Add-Result 'FAIL' 'verify.sh 里没有任何「名称|OK|说明」格式的输出，等于空壳，功能仍未验收'
+    } else {
+        Add-Result 'OK' ("verify.sh 已提供 {0} 条验收项" -f $pLines.Count)
+        if ($ptxt -match '骨架自带的保底自检') {
+            Add-Result 'WARN' 'verify.sh 仍是骨架模板，没写自己的检查：能打包，但功能验收形同虚设'
+        }
+    }
+}
+
+# 16) 输出
 $out | ForEach-Object { Write-Output $_ }
 Write-Output ("--- 检查结束: {0} 项失败, {1} 项警告 ---" -f $script:fail, $script:warn)
 if ($script:fail -gt 0) { exit 1 } else { exit 0 }
