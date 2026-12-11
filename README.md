@@ -256,3 +256,5 @@ if (-not (Test-Path .\modules\<模块名>\features.md)) {
 LSP 线同理，把 `模块基线` 换成 `LSP骨架`：`tools\check.ps1`、`tools\verify.ps1`、`build.ps1` 直接拷，`features.md` 只补缺。
 
 哪次改了什么、要不要跟，看 `CHANGELOG.md`。
+
+**判断某个模块的套件是不是旧的**：看它 `tools\check.ps1` 第二行的 `# suite: N`，跟骨架目录里的比。号不一样就说明骨架在它之后改过，该考虑同步；改了哪一档去 `CHANGELOG.md` 对。

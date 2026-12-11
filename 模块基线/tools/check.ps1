@@ -256,9 +256,6 @@ if ($hasWebroot -and -not $hasAction) {
 }
 
 # 12) 生命周期脚本不许自己声明 MODPATH / MODDIR / MODID
-#    MMT 在安装与运行阶段会把这三个变量注入脚本环境，脚本里自己赋值会顶掉注入值：
-#    轻则 uninstall.sh 删错目录，重则 post-fs-data 往错误路径写文件，而且不报错。
-# 12) 生命周期脚本里的 MODPATH / MODDIR / MODID
 #    MMT 在安装与运行阶段会把这三个变量注入脚本环境。自己再赋值分两种：
 #      - 写成 `${0%/*}` 这类从脚本路径推导的：结果通常与注入值相同，能跑，但没必要，只提示；
 #      - 写成 /data/adb/modules/xxx 这类硬编码绝对路径：模块一旦被改名或装到别处就指向空目录，
