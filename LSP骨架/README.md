@@ -1,16 +1,13 @@
 # LSP 骨架
 
-LSPosed 模块的骨架，和 `模块基线\` 并列的第二条骨架线。
+LSPosed 模块的骨架，产出 `.apk`。
 
-两者产物不同、构建链不同、检查点不同，**互不复用**：
+- **装法**：普通 APK 安装，在 LSPosed 管理器里勾作用域后启用
+- **构建**：aapt2 → javac → d8 → zipalign → apksigner
+- **生效**：勾好作用域后重启目标进程
+- **入口**：`META-INF/xposed/java_init.list` 里登记的类
 
-| | `模块基线\` | `LSP骨架\` |
-|---|---|---|
-| 产物 | `.zip` | `.apk` |
-| 装法 | Magisk / KernelSU / APatch 安装器 | 普通 APK 安装，在 LSPosed 里启用 |
-| 构建 | 打包脚本 | aapt2 → javac → d8 → zipalign → apksigner |
-| 生效 | 重启或热激活 | 勾作用域后重启目标进程 |
-| 入口 | 生命周期 `.sh` | `META-INF/xposed/java_init.list` |
+这个目录自成一套：自己的 `build.ps1`、自己的 `tools\`、自己的验收机制。不要从这里往外复制文件，也不要把别处的骨架文件搬进来。
 
 ---
 
