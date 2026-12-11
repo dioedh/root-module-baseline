@@ -1,4 +1,4 @@
-# 模块基线 · 打包前静态检查
+﻿# 模块基线 · 打包前静态检查
 # suite: 5
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')

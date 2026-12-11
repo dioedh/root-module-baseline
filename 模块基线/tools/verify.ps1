@@ -1,4 +1,4 @@
-# 模块基线 · 装机后运行时检测
+﻿# 模块基线 · 装机后运行时检测
 # suite: 5
 #
 # 用法:
@@ -328,10 +328,13 @@ echo "__RC__$?"
     # 解析条数必须和实际打出来的结果行数一致。输出经过某些管道（后台作业、非 UTF-8 控制台）
     # 时中文会被转成乱码，连名字后面的第一个 | 都可能被并进多字节字符里，
     # 那一行就匹配不上而被静默丢掉——7 条只认出 5 条，照样报"全部通过"，等于给假绿。
-    # 这里按"带 OK| / FAIL| 的行数"对账，对不上直接判 FAIL，让编码问题暴露成本身的问题。
-    $rawRows = @($body | Where-Object { $_ -match '(OK|FAIL)\s*\|' })
-    if ($items.Count -gt 0 -and $rawRows.Count -ne $items.Count) {
-        Add-Row 'FAIL' '功能' ("打出了 {0} 行结果，只解析出 {1} 条：多半是输出被截断或编码损坏，逐条结果不可信" -f $rawRows.Count, $items.Count)
+    # 判据只取"看着像结果、却不符合完整协议"的行，不用总数相减：
+    # 协议允许模块随便打调试信息，调试文本里若带了 "OK|"，按总数减会误判成本身出错。
+    $loose = @($body | Where-Object {
+        $_ -match '(OK|FAIL)\s*\|' -and $_ -notmatch '^\s*([^|]+?)\s*\|\s*(OK|FAIL)\s*\|\s*(.*)$'
+    })
+    if ($items.Count -gt 0 -and $loose.Count -gt 0) {
+        Add-Row 'FAIL' '功能' ("有 {0} 行看着像结果却不符合「名称|OK|说明」：{1}；逐条结果不可信，多半是输出被截断或编码损坏" -f $loose.Count, (($loose | Select-Object -First 2) -join ' / '))
     } elseif ($items.Count -eq 0) {
         $tail = if ($body.Count -gt 0) { ($body | Select-Object -Last 3) -join ' | ' } else { '（无输出）' }
         Add-Row 'FAIL' '功能' "verify.sh 没有按约定输出「名称|OK|说明」，功能未验收：$tail"
