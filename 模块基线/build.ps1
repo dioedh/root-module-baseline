@@ -38,7 +38,10 @@ $code = [int]$prop['versionCode']
 $inModule = ($Root -match '\\modules\\[^\\]+$')
 $doBump = (-not $NoBump) -and ($Bump -or $inModule)
 if ($doBump) {
-    $parts = @($ver -split '\.')
+    # version 允许带 v 前缀（v1.2.3），check.ps1 就是这么判的。
+    # 递增只在裸数字上做，前缀原样保留，否则 [int]'v1' 会直接抛异常。
+    $vp = if ($ver -cmatch '^v') { 'v' } else { '' }
+    $parts = @(($ver -replace '^v', '') -split '\.')
     $i = $parts.Count - 1
     while ($i -ge 0) {
         $n = [int]$parts[$i] + 1
@@ -47,7 +50,7 @@ if ($doBump) {
         $i--
     }
     if ($i -lt 0) { $parts = @('1') + $parts }
-    $ver = $parts -join '.'
+    $ver = $vp + ($parts -join '.')
     $code = $code + 1
 
     $newLines = foreach ($l in $lines) {

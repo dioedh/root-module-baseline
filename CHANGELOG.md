@@ -6,6 +6,12 @@
 
 ## 2026-12-11
 
+- 修编码：`LSP骨架\build.ps1` 与 `LSP骨架\tools\check.ps1` 此前是无 BOM UTF-8，而 `.editorconfig` 要求 `.ps1` 带 BOM + CRLF。Windows PowerShell 5.1 读无 BOM 文件会按 GBK 解析中文注释，直接 ParserError 崩掉；PowerShell 7 不报错，所以一直没暴露。两个文件已补回 BOM 并统一 CRLF
+- `build.ps1` 版本递增支持 `v` 前缀：`check.ps1` 一直允许 `v1.2.3` 这种写法，但递增时 `[int]'v1'` 会直接抛异常，带 v 的模块根本打不了包。现在前缀原样保留，只在裸数字上进位
+- zip 线 `verify.ps1` 补一处漏判：以前只把"跑过的阶段"列出来，`service.sh` 该跑没跑也会判通过；现在某阶段本次开机没执行（文件不存在或时间戳早于本次开机）会写进结论并降为提示。同时删掉一条从未创建过文件的 `logtail` 清理命令
+- LSP 线 `verify.ps1` 修误报：目标应用没启动过、日志为空时，功能段原本判失败，与执行段"这属正常"的说法自相矛盾。现在日志为空给提示，只有"有日志却没有协议行"才判功能未验收
+- `new-module.ps1` 自检改用子进程跑 `check.ps1`：直接 `&` 调用时，`check.ps1` 结尾的 `exit` 会把新建脚本一起退出，自检失败只看得到退出码、看不到是哪一项没过
+- 文档修正：`模块基线\README.md` 上游副本路径（实际在仓库根内，且不入库）、`features.md` 里"上面/下面"与"三种/两种"的指代、包内留用清单补 `verify.sh`、新建模块改为走 `new-module.ps1`（原文教"整份复制"，与根 README 的"不要手动复制骨架"直接冲突）
 - 模块描述硬限 120 字符：zip 线查 `module.prop` 的 `description`（原 240 字符 WARN 收紧为 120 FAIL），apk 线查 `strings.xml` 的 `module_desc`（新增，同时拦描述里写版本号），超过打不出包
 - 发布规范明确 `release-check.ps1` 只管 zip 型：apk 型的凭证扫描、README 文案核对只有人工，不再含糊成"两条线都拦"
 - LSP 侧 `check.ps1` 输出统一改成 `Write-Output`：原来用 `Write-Host`，重定向到文件或管道捕获时内容会丢，与 zip 线不一致

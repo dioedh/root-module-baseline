@@ -228,7 +228,13 @@ if (-not ($hasCtl -and $daemon)) {
 } elseif (-not ($installed -match "package:$([regex]::Escape($Pkg))")) {
     Add-Row 'SKIP' '功能' '模块未安装，跳过'
 } elseif ($probeItems.Count -eq 0) {
-    Add-Row 'FAIL' '功能' '模块没有按「名称|OK|说明」输出验收结果，功能未验收'
+    # 没日志 ≠ 模块坏了：作用域内的应用从上次开机后没启动过，也是一条日志都收不到。
+    # 这种情况"执行"段已经给过 WARN，功能段不能再判 FAIL，否则装完没开应用就一律报错。
+    if ($hitCount -eq 0) {
+        Add-Row 'WARN' '功能' '日志为空（作用域内应用尚未启动），本次无法验收功能；打开一次目标应用后重跑'
+    } else {
+        Add-Row 'FAIL' '功能' '日志有该模块的记录，但没有按「名称|OK|说明」输出验收结果，功能未验收'
+    }
 } else {
     $bad = @($probeItems | Where-Object { -not $_.Good })
     $names = (@($probeItems | ForEach-Object { $_.Name }) | Select-Object -Unique) -join '、'

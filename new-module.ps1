@@ -96,9 +96,12 @@ $check = Join-Path $dest 'tools\check.ps1'
 if (-not (Test-Path -LiteralPath $check)) {
     Write-Output "[警告] 新模块里没有 tools\check.ps1，打包时会失败"
 } else {
-    & $check -Root $dest | Out-Null
+    # 必须用子进程跑：check.ps1 结尾有 exit，直接 & 调用会把本脚本一起退出，
+    # 后面的报错信息根本执行不到，用户只看到退出码没有原因。
+    $psExe = (Get-Process -Id $PID).Path
+    & $psExe -NoProfile -File $check -Root $dest
     if ($LASTEXITCODE -ne 0) {
-        throw "新模块未通过自检，请检查上面的输出"
+        throw "新模块未通过自检，见上面的失败项（目录已保留：$dest）"
     }
 }
 

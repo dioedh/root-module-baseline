@@ -211,7 +211,10 @@ foreach ($s in @('pfd', 'svc', 'boot')) {
     $execParts += $txt
 }
 foreach ($s in @('pfd', 'svc', 'boot')) {
-    if (-not $mark.ContainsKey("$s.start")) { $neverRan += $stageName[$s] }
+    # 文件不存在，或时间戳早于本次开机，都算"本次没执行"
+    $k = "$s.start"
+    $valid = $mark.ContainsKey($k) -and ($mark[$k].T -ge $bootT)
+    if (-not $valid) { $neverRan += $stageName[$s] }
 }
 
 if (-not $hasMain -and -not $hasUpd) {
@@ -236,8 +239,11 @@ if (-not $hasMain -and -not $hasUpd) {
         Add-Row 'FAIL' '执行' 'run/ 下没有任何打点：本次开机从未执行（热激活后未重启，或模块目录不可写）'
     }
 } else {
-    $lvl = if ($halfRan.Count -gt 0) { 'WARN' } else { 'PASS' }
-    Add-Row $lvl '执行' ($execParts -join ' · ')
+    # 有阶段跑过，但也有阶段本次没跑 / 没写结束标记，都不算全通过
+    $lvl = if ($halfRan.Count -gt 0 -or $neverRan.Count -gt 0) { 'WARN' } else { 'PASS' }
+    $msg = $execParts -join ' · '
+    if ($neverRan.Count -gt 0) { $msg += '；本次未执行：' + ($neverRan -join '、') }
+    Add-Row $lvl '执行' $msg
 }
 
 # ---- 5. 进程 ----
@@ -310,7 +316,6 @@ echo "__RC__$?"
 if ($hasMain) {
     $logScript = @'
 logcat -d -t 4000 2>/dev/null | grep -i -- "__ID__" | tail -n 10
-rm -f /data/local/tmp/__ID__.logtail
 for f in /data/adb/modules/__ID__/run/*.log; do
   [ -f "$f" ] && echo "== $f" && tail -n 5 "$f"
 done

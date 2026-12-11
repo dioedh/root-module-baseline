@@ -1,7 +1,7 @@
 # 模块基线
 
 基于 **MMT-Extended v3.7** 的模块骨架，只解决"结构正确"，不含任何业务逻辑。
-上游原样副本在 `..\_上游参考\MMT-Extended`，需要查 Wiki 用法时看那边。
+上游原样副本在仓库根目录的 `_上游参考\MMT-Extended`（只存在本地，被 `.gitignore` 排除、不入库；新 clone 下来没有这份，需要时从上游取），查 Wiki 用法时看那边。
 
 ## 目录说明
 
@@ -25,8 +25,8 @@
 
 ## 新建一个模块
 
-1. 整份 `模块基线` 复制一份，目录名改成模块名；
-2. 改 `module.prop`（`id` 必须小写、无空格）；
+1. 在仓库根目录跑 `.\new-module.ps1 -Id <模块名>` 建（它负责查重、复制、改清单、跑自检），不要手动整目录复制；
+2. 改 `module.prop` 的 name / author / description（`id` 由脚本写入，必须小写、无空格）；
 3. 业务脚本直接放模块根目录，Magisk/KSU 会自动执行：
    - `post-fs-data.sh`：开机早期，/data 已挂载，阻塞启动，别放耗时操作
    - `service.sh`：late_start，适合起常驻进程
@@ -72,7 +72,7 @@
 
 **包的内容**
 
-- 包内只放本体脚本：`post-fs-data.sh`、`service.sh`、`boot-completed.sh`、`customize.sh`、`action.sh`、`uninstall.sh` 以及业务 `.sh`。测试、调试、热更、打包脚本一律不进包，也不上传云端。
+- 包内只放本体脚本：`post-fs-data.sh`、`service.sh`、`boot-completed.sh`、`customize.sh`、`action.sh`、`uninstall.sh`、`verify.sh` 以及业务 `.sh`。测试、调试、热更、打包脚本一律不进包，也不上传云端。
 - 安装包只放 `dist/`，不在桌面建快捷方式。
 - 打包必须整包重打 zip，禁止只热替换包内单个文件。
 

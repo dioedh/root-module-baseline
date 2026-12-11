@@ -52,17 +52,17 @@ if (Test-Path -LiteralPath $check) {
     & $psExe -NoProfile -File $check -Root $PSScriptRoot
     if ($LASTEXITCODE -ne 0) { throw '静态检查未通过，停止构建' }
 } else {
-    Write-Host '[0/6] 未找到 tools\check.ps1，跳过静态检查'
+    Write-Output '[0/6] 未找到 tools\check.ps1，跳过静态检查'
 }
 
 # ---------- 1. 准备 api 依赖（仅编译期，不进 APK） ----------
 if (-not (Test-Path -LiteralPath $AAR)) {
-    Write-Host "[1/6] 下载 libxposed api $API_VER"
+    Write-Output "[1/6] 下载 libxposed api $API_VER"
     New-Item -ItemType Directory -Force -Path (Split-Path $AAR) | Out-Null
     $url = "https://repo1.maven.org/maven2/io/github/libxposed/api/$API_VER/api-$API_VER.aar"
     Invoke-WebRequest -Uri $url -OutFile $AAR -TimeoutSec 90
 } else {
-    Write-Host "[1/6] 依赖已存在"
+    Write-Output "[1/6] 依赖已存在"
 }
 if (-not (Test-Path -LiteralPath $LIB)) {
     $tmp = Join-Path $PSScriptRoot 'build\_aar'
@@ -83,7 +83,7 @@ foreach ($d in @('build\res', 'build\classes', 'build\dex', 'build\apk', 'dist')
 }
 
 # ---------- 2. 编译资源 ----------
-Write-Host '[2/6] aapt2 compile + link'
+Write-Output '[2/6] aapt2 compile + link'
 & (Join-Path $BT 'aapt2.exe') compile --dir res -o build\res.zip
 if ($LASTEXITCODE -ne 0) { throw 'aapt2 compile 失败' }
 
@@ -94,7 +94,7 @@ if ($LASTEXITCODE -ne 0) { throw 'aapt2 compile 失败' }
 if ($LASTEXITCODE -ne 0) { throw 'aapt2 link 失败' }
 
 # ---------- 3. 编译 Java -> dex ----------
-Write-Host '[3/6] javac + d8'
+Write-Output '[3/6] javac + d8'
 $javaFiles = Get-ChildItem java -Recurse -Filter *.java |
     ForEach-Object { $_.FullName.Substring($PWD.Path.Length + 1) }
 if (-not $javaFiles) { throw 'java\ 下没有源文件' }
@@ -114,7 +114,7 @@ if ($LASTEXITCODE -ne 0) { throw 'jar 打包失败' }
 if (-not (Test-Path 'build\dex\classes.dex')) { throw 'd8 未产出 classes.dex' }
 
 # ---------- 4. 组装 APK ----------
-Write-Host '[4/6] 组装 APK（dex + META-INF/xposed）'
+Write-Output '[4/6] 组装 APK（dex + META-INF/xposed）'
 Copy-Item build\base.apk build\apk\unsigned.apk -Force
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [System.IO.Compression.ZipFile]::Open((Join-Path $PWD 'build\apk\unsigned.apk'), 'Update')
@@ -139,12 +139,12 @@ try {
 }
 
 # ---------- 5. 对齐 ----------
-Write-Host '[5/6] zipalign'
+Write-Output '[5/6] zipalign'
 & (Join-Path $BT 'zipalign.exe') -f -p 4 build\apk\unsigned.apk build\apk\aligned.apk
 if ($LASTEXITCODE -ne 0) { throw 'zipalign 失败' }
 
 # ---------- 6. 签名 ----------
-Write-Host '[6/6] 签名'
+Write-Output '[6/6] 签名'
 $ks = Join-Path $PSScriptRoot "$ALIAS.jks"
 if (-not (Test-Path -LiteralPath $ks)) {
     & (Join-Path $JDK 'keytool.exe') -genkeypair -keystore $ks -alias $ALIAS `
@@ -164,7 +164,7 @@ if ($LASTEXITCODE -ne 0) { throw 'apksigner 签名失败' }
 if ($LASTEXITCODE -ne 0) { throw 'apksigner 校验失败' }
 
 $kb = [math]::Round((Get-Item $out).Length / 1KB, 1)
-Write-Host "构建完成: $out ($kb KB)"
+Write-Output "构建完成: $out ($kb KB)"
 
 if ($Run) {
     & $Adb -s $Device install -r $out
