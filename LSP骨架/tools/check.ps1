@@ -1,4 +1,5 @@
 ﻿# LSP骨架 静态一致性检查
+# suite: 1
 #   只查"改包名漏改一处导致框架静默不加载"这类问题，不编译。
 #   构建时自动跑，也可以单独跑：.\tools\check.ps1
 param([string]$Root = (Split-Path $PSScriptRoot -Parent))
@@ -132,6 +133,36 @@ if (-not (Test-Path -LiteralPath $scopePath)) {
     foreach ($l in $lines) {
         if ($l -notmatch '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$') {
             $fail.Add("scope.list 里有非法包名: $l")
+        }
+    }
+}
+
+# ---------- 5. features.md 与协议输出的对应 ----------
+#     features.md 里标记为 log 的功能，必须在入口类里有同名协议串。
+#     防"沉默通过"：新功能加了但没打协议行，验证一路全绿却什么都没测。
+$featPath = Join-Path $Root 'features.md'
+if (-not (Test-Path -LiteralPath $featPath)) {
+    $warn.Add('缺少 features.md 功能清单：无从核对新功能有没有对应协议输出')
+} else {
+    $ftxt = Get-Content -LiteralPath $featPath -Raw -Encoding UTF8
+    $need = @()
+    foreach ($ln in ($ftxt -split "`n")) {
+        if ($ln -match '^\|\s*([^|]+?)\s*\|\s*log\s*\|') { $need += $Matches[1].Trim() }
+    }
+    if ($need.Count -eq 0) {
+        $warn.Add('features.md 里没有标记为 log 的功能行')
+    } else {
+        $javaDir = Join-Path $Root 'java'
+        $jtxt = ''
+        if (Test-Path -LiteralPath $javaDir) {
+            $jtxt = (Get-ChildItem -LiteralPath $javaDir -Recurse -Filter *.java | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 }) -join "`n"
+        }
+        $missing = @()
+        foreach ($n in $need) {
+            if ($jtxt -notmatch [regex]::Escape($n + '|OK|') -and $jtxt -notmatch [regex]::Escape($n + '|FAIL|')) { $missing += $n }
+        }
+        if ($missing.Count -gt 0) {
+            $fail.Add('features.md 里这些功能在入口类里没有对应协议输出：' + ($missing -join '、'))
         }
     }
 }

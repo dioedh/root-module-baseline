@@ -241,11 +241,18 @@ cd D:\工作流目录\模块开发基线
 
 ```powershell
 # 检查与打包
-Copy-Item .\模块基线\tools\check.ps1 .\modules\<模块名>\tools\check.ps1
-Copy-Item .\模块基线\build.ps1       .\modules\<模块名>\build.ps1
+Copy-Item .\模块基线\tools\check.ps1  .\modules\<模块名>\tools\check.ps1
+Copy-Item .\模块基线\tools\verify.ps1 .\modules\<模块名>\tools\verify.ps1
+Copy-Item .\模块基线\build.ps1        .\modules\<模块名>\build.ps1
 # 安装期脚本：改过 service.d 清理或安装流程时，这两个必须跟
 Copy-Item .\模块基线\customize.sh    .\modules\<模块名>\customize.sh
 Copy-Item .\模块基线\uninstall.sh    .\modules\<模块名>\uninstall.sh
+# 功能清单：只在模块还没有这份文件时拷模板，已有的表是你的内容，别覆盖
+if (-not (Test-Path .\modules\<模块名>\features.md)) {
+    Copy-Item .\模块基线\features.md .\modules\<模块名>\features.md
+}
 ```
+
+LSP 线同理，把 `模块基线` 换成 `LSP骨架`：`tools\check.ps1`、`tools\verify.ps1`、`build.ps1` 直接拷，`features.md` 只补缺。
 
 哪次改了什么、要不要跟，看 `CHANGELOG.md`。

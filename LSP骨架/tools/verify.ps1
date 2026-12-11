@@ -1,4 +1,5 @@
 ﻿# LSP 骨架 · 装机后运行时检测
+# suite: 1
 #
 # 用法:
 #   .\tools\verify.ps1                      # 读 AndroidManifest 的 package，自动选唯一在线设备
@@ -33,7 +34,8 @@ param(
     [string]$Adb = '',
     [string]$Device = '',
     [switch]$Login,
-    [switch]$Json
+    [switch]$Json,
+    [switch]$Save
 )
 
 $ErrorActionPreference = 'Stop'
@@ -312,6 +314,26 @@ if ($Json) {
     Write-Output ''
     Write-Output ('--- 结论：' + $verdict)
     Write-Output ("--- {0} 失败, {1} 提示" -f $fails.Count, $warns.Count)
+}
+
+# ---- 结果留档（-Save）：把本次判定原样写到 dist\verify-<包名>-<时间戳>.json ----
+if ($Save) {
+    $obj = [pscustomobject]@{
+        package    = $Pkg
+        entry      = $entryClass
+        device     = $Device
+        targetApi  = $targetApi
+        apiVersion = $apiVersion
+        rows       = $rows
+        fails      = $fails.Count
+        warns      = $warns.Count
+        verdict    = $verdict
+    }
+    $distDir = Join-Path $Root 'dist'
+    if (-not (Test-Path -LiteralPath $distDir)) { New-Item -ItemType Directory -Path $distDir -Force | Out-Null }
+    $fp = Join-Path $distDir ('verify-{0}-{1}.json' -f $Pkg, (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    $obj | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $fp -Encoding UTF8
+    Write-Output ('[留档] ' + $fp)
 }
 
 if ($fails.Count -gt 0) { exit 1 } else { exit 0 }

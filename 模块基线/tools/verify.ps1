@@ -1,4 +1,5 @@
 ﻿# 模块基线 · 装机后运行时检测
+# suite: 1
 #
 # 用法:
 #   .\tools\verify.ps1                      # 读 module.prop 的 id，自动选唯一在线设备
@@ -33,7 +34,8 @@ param(
     [string]$Adb = '',
     [string]$Device = '',
     [switch]$NoProbe,
-    [switch]$Json
+    [switch]$Json,
+    [switch]$Save
 )
 
 $ErrorActionPreference = 'Stop'
@@ -371,6 +373,27 @@ if ($Json) {
     Write-Output ('--- 结论：' + $verdict)
     $total = @($rows | Where-Object { $_.Level -ne 'SKIP' }).Count
     Write-Output ("--- {0} 项检测：{1} 失败, {2} 提示" -f $total, $fails.Count, $warns.Count)
+}
+
+# ---- 结果留档（-Save）：把本次判定原样写到 dist\verify-<id>-<时间戳>.json ----
+# 出问题时可以拿"上次好的那份"对比，比重新跑一次有信息量。
+if ($Save) {
+    $obj = [pscustomobject]@{
+        id          = $Id
+        device      = $Device
+        version     = $localVer
+        versionCode = $localCode
+        uptimeH     = $uptimeH
+        rows        = $rows
+        fails       = $fails.Count
+        warns       = $warns.Count
+        verdict     = $verdict
+    }
+    $distDir = Join-Path $Root 'dist'
+    if (-not (Test-Path -LiteralPath $distDir)) { New-Item -ItemType Directory -Path $distDir -Force | Out-Null }
+    $fp = Join-Path $distDir ('verify-{0}-{1}.json' -f $Id, (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    $obj | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $fp -Encoding UTF8
+    Write-Output ('[留档] ' + $fp)
 }
 
 if ($fails.Count -gt 0) { exit 1 } else { exit 0 }

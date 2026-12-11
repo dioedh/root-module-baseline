@@ -6,9 +6,12 @@
 
 ## 2026-12-11
 
+- 新增 `features.md` 功能清单（两条线各一份）：标 `verify`（zip）/ `log`（apk）的功能，必须有同名协议输出，`check.ps1` 对不上判失败；整份缺失只警告，不破存量
+- 四个脚本加 `# suite: 1` 版本标记，套件版本从此可追踪
+- 两个 `verify.ps1` 新增 `-Save`，结果留档到 `dist\verify-<id>-<时间戳>.json`
 - 发布规范补齐：验收结果判定（FAIL 清零、模板不算验收、协议格式冻结）、第 9 节条款执行者对照表、存量模块过渡说明
 - 红线增加"验收有 FAIL 不发""Release 不可撤回"
-- 根 README 开发约定增加自查三问
+- 根 README 开发约定增加自查三问；骨架升级清单补 `tools\verify.ps1` 与 `features.md` 补缺规则
 - 发布规范第 8 节：升级和卸载不能在模块目录外留残留
 - `customize.sh` / `uninstall.sh`：安装开始前与卸载时各清一次 `service.d` 里的 `<id>-boot-completed.sh` 与 `<id>-uninstall.sh`
 - 三条文档（根 README、发布规范、LSP 骨架 README）补"在原有实现上重构、不打补丁"

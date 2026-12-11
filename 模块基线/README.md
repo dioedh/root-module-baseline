@@ -13,6 +13,7 @@
 ├─ module.prop                    模块身份：id/name/version/versionCode/author/description
 ├─ uninstall.sh                   卸载时回收文件，别动
 ├─ verify.sh                      效果验收脚本，按「名称|OK|说明」报告结果（每个模块必须改）
+├─ features.md                    功能清单：模块提供哪些功能、由谁保证，check.ps1 拿它对账
 ├─ system/                        要覆盖到 /system 的文件（systemless）
 ├─ zygisk/                        Zygisk 模块文件（不用就留 placeholder）
 ├─ build.ps1                      一键打包
@@ -65,6 +66,7 @@
 | 散落安装包 | 模块根目录出现 `.zip` 警告，安装包只放 `dist/` |
 | action.sh | 有 `webroot/` 却没 `action.sh` 警告；有则校验首行 shebang |
 | verify.sh | 缺文件、或一条符合 `名称\|OK\|说明` 格式的行都没有即失败；仍是骨架模板只给警告 |
+| features.md | 标记为 `verify` 的功能，必须在 `verify.sh` 里有同名检查项，否则失败；整份缺失只给警告 |
 
 ## 约定
 
@@ -129,6 +131,7 @@ Magisk 装完是进 `modules_update`，重启才合并。`-Activate` 对无实�
 .\tools\verify.ps1 -Device 192.168.1.60:5555
 .\tools\verify.ps1 -NoProbe           # 跳过功能探针
 .\tools\verify.ps1 -Json              # 机器可读
+.\tools\verify.ps1 -Save              # 结果留档到 dist\verify-<id>-<时间戳>.json
 ```
 
 检测六段：
@@ -168,5 +171,9 @@ exit 0
 `verify.ps1` 会把它推到 `/data/local/tmp` 执行，注入 `MODDIR` / `MODPATH` / `MODID`，跑完删除。**检查什么内容骨架不管**——什么在不在、什么值对不对、请求通不通，只要能得出是/否就行，骨架只认格式。
 
 缺这个文件，或者一条符合格式的输出都没有，`check.ps1` 判失败、直接打不出包，`verify.ps1` 判"功能未验收"。
+
+**功能清单**：`features.md` 是一张三列表，写明模块每个功能由谁保证——`verify`（`verify.sh` 里要有同名检查项）、`lifecycle`（生命周期脚本加打点，比如开机拉起）、`manual`（只能人工看）。`check.ps1` 拿它对账：标了 `verify` 却在 `verify.sh` 里找不到同名输出的，直接判失败。
+
+这一条防的是**沉默通过**。模块加了新功能，检查套件没跟着加，`check.ps1` 不会自己发现，结果一路全绿，可那条功能从来没被验证过。功能清单把这个缺口显性化：要加功能，就得同时说清楚它靠什么证明自己能用。
 
 结论只给一句人话，例如「模块已安装、已启用，本次开机正常执行，功能验收通过」，或直接指出「`service.sh` 未执行」。

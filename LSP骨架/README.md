@@ -44,6 +44,7 @@ LSP骨架/
 │   ├─ java_init.list         入口类全名，一行一个
 │   ├─ module.prop            minApiVersion / targetApiVersion / staticScope
 │   └─ scope.list             作用域包名，一行一个
+├─ features.md               功能清单：模块提供哪些功能、由谁保证，check.ps1 拿它对账
 ├─ build.ps1                  完整构建链
 ├─ tools/
 │   ├─ check.ps1              打包前静态检查（manifest / 入口 / API / scope 一致性）
@@ -91,6 +92,7 @@ LSPosed 没有 shell 生命周期，判断不了"脚本跑没跑"，只能读框
 .\tools\verify.ps1                  # 自动选唯一在线设备
 .\tools\verify.ps1 -Login           # 额外查作用域内的目标应用是否在跑
 .\tools\verify.ps1 -Json            # 机器可读
+.\tools\verify.ps1 -Save            # 结果留档到 dist\verify-<包名>-<时间戳>.json
 ```
 
 六段看下来：
@@ -112,6 +114,10 @@ LSPosed 没有 shell 生命周期，判断不了"脚本跑没跑"，只能读框
 - `注入|OK|已就绪 <包名>` —— 走完整个加载链。只有 `加载` 没有 `注入`，说明注入成功但后续 hook 装配中途抛了异常
 
 **效果验收靠协议**：任何 `名称|OK|说明` / `名称|FAIL|说明` 格式的日志行都会被 `verify.ps1` 收走当作验收结果。骨架只认格式，不预设检查什么内容——你的模块干了什么，就在哪里多打一行。没有协议行时 `verify.ps1` 判"功能未验收"，`check.ps1` 也会拦着不让构建。
+
+**功能清单**：`features.md` 是一张三列表，写明模块每个功能由谁保证——`log`（入口类里要有同名协议输出）、`manual`（只能人工看）。`check.ps1` 拿它对账：标了 `log` 却在入口类里找不到同名协议串的，直接判失败。这里没有 `lifecycle` 这一档，LSPosed 模块没有 shell 生命周期。
+
+这一条防的是**沉默通过**。模块加了新功能，没补协议行，`check.ps1` 不会自己发现，验证一路全绿，可那条功能从来没被验证过。功能清单把这个缺口显性化：加功能就得同时说清它靠哪一行日志证明自己能用。
 
 ---
 

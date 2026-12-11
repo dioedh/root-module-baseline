@@ -1,4 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
+# suite: 1
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -344,7 +345,36 @@ if (-not (Test-Path -LiteralPath $probePath)) {
     }
 }
 
-# 16) 输出
+# 16) 功能清单与验收项的对应
+#     features.md 里标记为 verify 的功能，必须在 verify.sh 里有同名检查项。
+#     这一项防的是"沉默通过"：模块加了新功能但没人加检查，套件不会报错，
+#     结果一路全绿，而那条功能从来没被验证过。
+$featPath = Join-Path $Root 'features.md'
+if (-not (Test-Path -LiteralPath $featPath)) {
+    Add-Result 'WARN' '缺少 features.md 功能清单：无从核对新功能有没有对应检查项'
+} else {
+    $ftxt = Get-Content -LiteralPath $featPath -Raw -Encoding UTF8
+    $need = @()
+    foreach ($ln in ($ftxt -split "`n")) {
+        if ($ln -match '^\|\s*([^|]+?)\s*\|\s*verify\s*\|') { $need += $Matches[1].Trim() }
+    }
+    if ($need.Count -eq 0) {
+        Add-Result 'WARN' 'features.md 里没有标记为 verify 的功能行'
+    } else {
+        $vtxt = if (Test-Path -LiteralPath $probePath) { Get-Content -LiteralPath $probePath -Raw -Encoding UTF8 } else { '' }
+        $missing = @()
+        foreach ($n in $need) {
+            if ($vtxt -notmatch [regex]::Escape($n + '|OK|') -and $vtxt -notmatch [regex]::Escape($n + '|FAIL|')) { $missing += $n }
+        }
+        if ($missing.Count -gt 0) {
+            Add-Result 'FAIL' ('features.md 里这些功能在 verify.sh 里没有对应检查项：' + ($missing -join '、'))
+        } else {
+            Add-Result 'OK' ('功能清单 ' + $need.Count + ' 项，都有对应验收项')
+        }
+    }
+}
+
+# 17) 输出
 $out | ForEach-Object { Write-Output $_ }
 Write-Output ("--- 检查结束: {0} 项失败, {1} 项警告 ---" -f $script:fail, $script:warn)
 if ($script:fail -gt 0) { exit 1 } else { exit 0 }
