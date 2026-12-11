@@ -124,18 +124,25 @@ done
 for m in disable remove update; do
   if [ -f "$D/$m" ]; then echo "FLAG $m 1"; else echo "FLAG $m 0"; fi
 done
-if [ -f "$D/module.prop" ]; then sed -n 's/^version=//p' "$D/module.prop"; fi
+if [ -f "$D/module.prop" ]; then echo "VER $(sed -n 's/^version=//p' "$D/module.prop" | head -n 1)"; fi
 echo "END"
 '@ -replace '__ID__', $Id
 
 $st = Dev $stateScript
-$hasMain = ($st -join "`n") -match "PROP $modDir/module.prop"
-$hasUpd = ($st -join "`n") -match "PROP $updDir/module.prop"
+# 必须整行精确比较：输出里 "NOPROP /path" 含有 "PROP /path" 这个子串，
+# 用 -match 做子串匹配会把"没装"判成"装了"，这条错得很隐蔽
+$hasMain = @($st | Where-Object { $_ -eq "PROP $modDir/module.prop" }).Count -gt 0
+$hasUpd = @($st | Where-Object { $_ -eq "PROP $updDir/module.prop" }).Count -gt 0
 $flag = @{ disable = $false; remove = $false; update = $false }
 foreach ($line in $st) {
     if ($line -match '^FLAG (\w+) 1$') { $flag[$Matches[1]] = $true }
 }
-$devVer = ((& { $idx = [array]::IndexOf($st, 'END'); if ($idx -gt 0) { $st[$idx - 1] } else { '' } }) + '').Trim()
+# 版本行必须带 VER 前缀单独取：不加前缀时"END 的上一行"可能是 FLAG 行，
+# module.prop 没有 version 时会读到 "FLAG update 0"，然后误报版本不一致
+$devVer = ''
+foreach ($line in $st) {
+    if ($line -match '^VER (.+)$') { $devVer = $Matches[1].Trim(); break }
+}
 
 if ($hasMain) {
     $msg = "已落位 $modDir"
