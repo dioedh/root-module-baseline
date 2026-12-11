@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 5
+# suite: 6
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -476,8 +476,11 @@ if ($oldRunMark.Count -gt 0) {
 # /data/local/tmp 只适合一次性的临时文件：整个脚本出现过、却没有任何对应删除，提示一下
 $tmpFiles = @()
 foreach ($f in $scanSh) {
-    $t = Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8
-    if ($t -match '/data/local/tmp' -and $t -notmatch 'rm[^\n]*/data/local/tmp') { $tmpFiles += $f.Name }
+    if (-not (Test-Path -LiteralPath $f.FullName)) { continue }
+    $code = @((Get-Content -LiteralPath $f.FullName -Encoding UTF8) | Where-Object { $_ -notmatch '^\s*#' })
+    $lit = @($code | Where-Object { $_ -match '/data/local/tmp' -and $_ -notmatch '\$\{[^}]*:-/data/local/tmp' })
+    $clr = @($code | Where-Object { $_ -match '\brm\b|trap ' })
+    if ($lit.Count -gt 0 -and $clr.Count -eq 0) { $tmpFiles += $f.Name }
 }
 if ($tmpFiles.Count -gt 0) {
     Add-Result 'WARN' ('这些脚本用了 /data/local/tmp 但没有对应删除：' + (($tmpFiles | Sort-Object -Unique) -join '、') + '（临时文件用完必须清）')
