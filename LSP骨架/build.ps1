@@ -51,16 +51,16 @@ foreach ($p in @(
     if (-not (Test-Path -LiteralPath $p)) { throw "缺少构建依赖: $p" }
 }
 
-# 每段一位数字的进位递增：1.9.9 -> 2.0.0，9.9.9 -> 1.0.0.0（前面补段，仍保持一位）
+# 末位加 1，段值超过 9 就归零向高位进。最高位没有上限：9.9.9 -> 10.0.0，
+# 段数不变——不额外加一段（1.0.0.0 这种版本没人认得，也排不进正常版本序列）。
 function Bump-Version([string]$v) {
     $parts = New-Object System.Collections.Generic.List[int]
     foreach ($p in ($v -split '\.')) { $parts.Add([int]$p) }
     for ($i = $parts.Count - 1; $i -ge 0; $i--) {
-        if ($parts[$i] -lt 9) { $parts[$i] = $parts[$i] + 1; return ($parts -join '.') }
+        $n = $parts[$i] + 1
+        if ($n -le 9 -or $i -eq 0) { $parts[$i] = $n; return ($parts -join '.') }
         $parts[$i] = 0
     }
-    $parts.Insert(0, 1)
-    return ($parts -join '.')
 }
 
 # ---------- 0. 版本递增（可选） ----------

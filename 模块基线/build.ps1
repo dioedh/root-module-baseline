@@ -31,7 +31,7 @@ $id = $prop['id']
 $ver = $prop['version']
 $code = [int]$prop['versionCode']
 
-# ---- 3. 版本递增（每段一位，超 9 进位；versionCode +1）----
+# ---- 3. 版本递增（除最高位外每段一位，超 9 进位；versionCode +1）----
 # 骨架模板自己（不在 modules\ 下）绝不写回版本：否则 clone 出来打一次包，
 # 仓库就多一处未提交改动，"基点"就不再是干净状态。
 # 实际模块 ...\modules\<id> 每次打包自动 +1，符合"改动即递增"。
@@ -42,14 +42,15 @@ if ($doBump) {
     # 递增只在裸数字上做，前缀原样保留，否则 [int]'v1' 会直接抛异常。
     $vp = if ($ver -cmatch '^v') { 'v' } else { '' }
     $parts = @(($ver -replace '^v', '') -split '\.')
+    # 末位加 1，段值超过 9 就归零向高位进。最高位没有上限：
+    # 9.9.9 -> 10.0.0，段数不变，不额外加段。
     $i = $parts.Count - 1
     while ($i -ge 0) {
         $n = [int]$parts[$i] + 1
-        if ($n -le 9) { $parts[$i] = "$n"; break }
+        if ($n -le 9 -or $i -eq 0) { $parts[$i] = "$n"; break }
         $parts[$i] = '0'
         $i--
     }
-    if ($i -lt 0) { $parts = @('1') + $parts }
     $ver = $vp + ($parts -join '.')
     $code = $code + 1
 

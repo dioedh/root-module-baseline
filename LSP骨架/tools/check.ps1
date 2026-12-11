@@ -196,16 +196,20 @@ if ($descTxt -eq '') {
 }
 
 # ---------- 6.5 版本号格式 ----------
-#     规范：versionName 每段只用一位数字，超 9 向高位进 1（1.9.9 -> 2.0.0）。
-#     写成 1.10.0 会让人误判大小关系，版本比较逻辑也容易按字符串比错。
+#     规范：除最高位外每段只用一位数字，超 9 向高位进 1（1.9.9 -> 2.0.0）。
+#     最高位例外（9.9.9 -> 10.0.0）：硬卡一位会把一次正常递增判成违规。
 $maniVer = Join-Path $Root 'AndroidManifest.xml'
 if (Test-Path -LiteralPath $maniVer) {
     $mv = Get-Content -LiteralPath $maniVer -Raw -Encoding UTF8
     if ($mv -match 'android:versionName="([^"]+)"') {
         $vnRaw = $Matches[1]
         $vn = ($vnRaw -replace '^v', '').Trim()
-        if ($vn -match '(^|\.)\d{2,}(\.|$)') {
-            $fail.Add("versionName 有段超过一位数字: $vnRaw（每段只用一位，超 9 进 1）")
+        $vsegs = $vn -split '\.'
+        $badSeg = @()
+        if ($vsegs[0] -notmatch '^\d+$') { $badSeg += $vsegs[0] }
+        for ($i = 1; $i -lt $vsegs.Count; $i++) { if ($vsegs[$i] -notmatch '^\d$') { $badSeg += $vsegs[$i] } }
+        if ($badSeg.Count -gt 0) {
+            $fail.Add("versionName 有段超过一位数字: $vnRaw（除最高位外每段一位，超 9 进 1；9.9.9 进位为 10.0.0）")
         }
     } else {
         $warn.Add('AndroidManifest.xml 没有 versionName，模块管理器里显示不出版本')

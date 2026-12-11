@@ -52,12 +52,15 @@ if (-not (Test-Path -LiteralPath $propPath)) {
     if ($prop.ContainsKey('version')) {
         # 允许可选的 v 前缀：v2.6.3 与 2.6.3 都算合规。Magisk 生态普遍带 v，
         # 强行要求裸数字会让所有历史模块在检查里常红，反而盖住真正的问题。
-        # 每段仍只允许一位数字（超 9 进位），这是硬规则。
+        # 除最高位外每段只允许一位数字（超 9 向高位进），这是硬规则。
+        # 最高位例外：9.9.9 进位后是 10.0.0，硬卡一位会把正常递增判成违规。
         $verText = $prop['version'] -replace '^v', ''
         $segs = $verText -split '\.'
-        $bad = @($segs | Where-Object { $_ -notmatch '^\d$' })
+        $bad = @()
+        if ($segs.Count -gt 0 -and $segs[0] -notmatch '^\d+$') { $bad += $segs[0] }
+        for ($si = 1; $si -lt $segs.Count; $si++) { if ($segs[$si] -notmatch '^\d$') { $bad += $segs[$si] } }
         if ($bad.Count -eq 0) { Add-Result 'OK' "version 分段合规: $($prop['version'])" }
-        else { Add-Result 'FAIL' "version 每段只能一位数字(0-9)，超 9 需进位: $($prop['version'])" }
+        else { Add-Result 'FAIL' "version 除最高位外每段只能一位数字(0-9)，超 9 需进位（9.9.9 进位为 10.0.0）: $($prop['version'])" }
     }
     if ($prop.ContainsKey('versionCode')) {
         if ($prop['versionCode'] -match '^\d+$') { Add-Result 'OK' "versionCode: $($prop['versionCode'])" }
