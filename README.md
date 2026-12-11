@@ -1,6 +1,6 @@
 # Root 模块基础仓库
 
-Magisk / KernelSU / APatch 模块与 LSPosed 模块的地基。不装任何业务，只解决四件事：**骨架对不对、检查拦不拦得住、装机快不快、发布合不合规**。
+Magisk / KernelSU / APatch 模块与 LSPosed 模块的地基。不装任何业务，只解决五件事：**骨架对不对、检查拦不拦得住、装机快不快、装上跑不跑得起来、发布合不合规**。
 
 真源是仓库：`github.com/dioedh/root-module-baseline`（私有）。本地目录只是 clone 副本，删了、换机器都能 clone 回来。
 
@@ -51,13 +51,15 @@ git clone https://github.com/dioedh/root-module-baseline.git "D:\工作流目录
 │   ├─ build.ps1        单模块打包
 │   └─ tools\
 │       ├─ check.ps1    打包前检查（每个模块各一份，互不影响）
-│       └─ deploy.ps1   一键装机（推包 + 安装 + 回读校验）
+│       ├─ deploy.ps1   一键装机（推包 + 安装 + 回读校验）
+│       └─ verify.ps1   装机后动态检测（落位/启用/执行/进程/功能/日志）
 ├─ modules\             ← 所有实际模块
 │   └─ <模块名>\        每个模块独立版本号、独立 dist\、独立 tools\check.ps1
 ├─ LSP骨架\             ← LSPosed 模块骨架，产出 apk，细节见 LSP骨架\README.md
 │   ├─ java\            入口类，继承 io.github.libxposed.api.XposedModule
 │   ├─ META-INF\xposed\ 入口清单 java_init.list、作用域 scope.list、API 等级 module.prop
 │   ├─ build.ps1        aapt2 → javac → d8 → zipalign → apksigner
+│   ├─ tools\            check.ps1 静态检查 · verify.ps1 运行时检测
 │   └─ dist\            产物 lsp-baseline.apk（不入库）
 └─ _上游参考\           MMT-Extended 上游副本（不入库）
 ```
@@ -74,7 +76,8 @@ git clone https://github.com/dioedh/root-module-baseline.git "D:\工作流目录
 | 2. 写业务 | 改 `customize.sh`、业务 `.sh`、`system\` | 生命周期脚本按需删，别留空壳 |
 | 3. 检查 | `.\tools\check.ps1` | 打包时也会自动跑，不通过不出包 |
 | 4. 装机 | `.\tools\deploy.ps1 -Activate` | 走 Magisk 官方安装器，约 1 秒 |
-| 5. 发布 | `.\tools\release-check.ps1` → 人工上传 | 口径见 `发布规范.md` |
+| 5. 验证 | `.\tools\verify.ps1` | 动态检测：到底跑了没、卡在哪一步、功能可用否 |
+| 6. 发布 | `.\tools\release-check.ps1` → 人工上传 | 口径见 `发布规范.md` |
 
 ---
 
@@ -87,6 +90,7 @@ cd .\LSP骨架
 .\build.ps1            # 出 dist\lsp-baseline.apk
 .\build.ps1 -Run       # 构建完直接装机
 .\build.ps1 -Clean     # 先清 build\
+.\tools\verify.ps1     # 装完验：框架状态 / 是否入库 / 加载证据
 ```
 
 用的是官方 **Modern Xposed API 102**，与本机 LSPosed v2.2.x 的框架 API 等级对齐，不是老的 XposedBridge 82。改包名时必须同时改 `AndroidManifest.xml`、`java\` 包目录、`META-INF\xposed\java_init.list` 三处——少改一处框架会**静默不加载**，不报错。
@@ -140,6 +144,30 @@ cd .\modules\<模块名>
 全程只调两次 adb（一次 push、一次 shell），安装流程一步不省：`customize.sh`、`set_perm_recursive`、`modules_update` 中转、`update` 标记全按 Magisk 原生逻辑走，与你在 Magisk 里手动刷 zip 完全同一条路径。实测 0.7–1.3 秒。
 
 Magisk 的标准语义是装进 `/data/adb/modules_update`，重启才合并。加 `-Activate` 会先判断模块有没有实质 `system/` 替换：没有就直接合并到 `modules`、删 `update` 标记、拉起 `service.sh`，当场生效；有则拒绝热激活并说明必须重启。**脚本本身绝不重启设备。**
+
+---
+
+## 装上之后：动态检测
+
+静态检查和动态检测是两条独立的线，边界很硬，互不调用：
+
+| | `check.ps1` | `verify.ps1` |
+|---|---|---|
+| 时机 | 打包前 | 装机后 |
+| 看什么 | 本地文件 | 设备状态 |
+| 能答什么 | 包做得对不对 | 到底跑没跑、卡在哪、功能可用否 |
+
+```powershell
+cd .\modules\<模块名>
+.\tools\verify.ps1              # 六段：安装 / 启用 / 执行 / 进程 / 功能 / 日志
+.\tools\verify.ps1 -NoProbe     # 跳过功能探针
+```
+
+**为什么必须靠打点**：shell 脚本执行完就退出，进程常常秒退，`ps` 抓不到。所以骨架在三个生命周期脚本的进入和退出各写一个时间戳到 `run/`——一个都没有＝本次开机从没执行；有 `.start` 没 `.end`＝中途退出或被 10 秒上限强杀。只靠进程和日志，永远说不出"卡在第几步"。
+
+**功能效果靠探针**：骨架不知道你的模块功能正常长什么样。模块根目录放 `verify.sh`，返回 0 算正常、非 0 算异常，输出原样带回电脑。
+
+LSP 型的验证逻辑不同（没有 shell 生命周期），读的是框架状态和 LSPosed 自己的模块日志，见 [`LSP骨架\README.md`](LSP骨架/README.md)。
 
 ---
 
