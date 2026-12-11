@@ -6,7 +6,9 @@
 
 ## 2026-12-11
 
-- 模块描述硬限 120 字符：zip 线查 `module.prop` 的 `description`（原 240 字符 WARN 收紧为 120 FAIL），apk 线查 `strings.xml` 的 `module_desc`（新增），超过打不出包
+- 模块描述硬限 120 字符：zip 线查 `module.prop` 的 `description`（原 240 字符 WARN 收紧为 120 FAIL），apk 线查 `strings.xml` 的 `module_desc`（新增，同时拦描述里写版本号），超过打不出包
+- 发布规范明确 `release-check.ps1` 只管 zip 型：apk 型的凭证扫描、README 文案核对只有人工，不再含糊成"两条线都拦"
+- LSP 侧 `check.ps1` 输出统一改成 `Write-Output`：原来用 `Write-Host`，重定向到文件或管道捕获时内容会丢，与 zip 线不一致
 - 发布规范新增"上传前：介绍对齐"步骤，Release 说明 / 卡片描述 / 仓库 README 三处对着 `features.md` 过一遍再传
 - 发布规范 2.1 核对基准换成 `features.md`，`release-check.ps1` 新增反向对账：清单里的功能 README 没提就给警告
 - 新增 `features.md` 功能清单（两条线各一份）：标 `verify`（zip）/ `log`（apk）的功能，必须有同名协议输出，`check.ps1` 对不上判失败；整份缺失只警告，不破存量

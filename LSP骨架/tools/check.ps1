@@ -1,4 +1,4 @@
-﻿# LSP骨架 静态一致性检查
+# LSP骨架 静态一致性检查
 # suite: 1
 #   只查"改包名漏改一处导致框架静默不加载"这类问题，不编译。
 #   构建时自动跑，也可以单独跑：.\tools\check.ps1
@@ -167,9 +167,10 @@ if (-not (Test-Path -LiteralPath $featPath)) {
     }
 }
 
-# ---------- 6. 模块描述字数 ----------
+# ---------- 6. 模块描述：字数与版本号 ----------
 #     模块管理器里显示的是 AndroidManifest 的 android:description，
-#     实际文本在 strings.xml 的 module_desc。超过 120 字符读不全。
+#     实际文本在 strings.xml 的 module_desc。
+#     判据同 zip 线：超过 120 字符读不全；写了版本号会跟 AndroidManifest 里的值漂移。
 $strPath = Join-Path $Root 'res\values\strings.xml'
 $descTxt = ''
 if (Test-Path -LiteralPath $strPath) {
@@ -178,18 +179,30 @@ if (Test-Path -LiteralPath $strPath) {
 }
 if ($descTxt -eq '') {
     $warn.Add('strings.xml 里没有 module_desc，模块管理器里没有描述可显示')
-} elseif ($descTxt.Length -gt 120) {
-    $fail.Add("模块描述 $($descTxt.Length) 字符，超过 120 上限，模块管理器里读不全")
+} else {
+    if ($descTxt.Length -gt 120) {
+        $fail.Add("模块描述 $($descTxt.Length) 字符，超过 120 上限，模块管理器里读不全")
+    }
+    $maniPath = Join-Path $Root 'AndroidManifest.xml'
+    if (Test-Path -LiteralPath $maniPath) {
+        $mx = Get-Content -LiteralPath $maniPath -Raw -Encoding UTF8
+        if ($mx -match 'android:versionName="([^"]+)"') {
+            $vn = $Matches[1] -replace '^v', ''
+            if ($vn -ne '' -and $descTxt -match ('(?<![\d.])' + [regex]::Escape($vn) + '(?![\d.])')) {
+                $fail.Add("模块描述里出现了版本号 $vn，卡片介绍只写功能")
+            }
+        }
+    }
 }
 
 # ---------- 输出 ----------
 $RootName = Split-Path $Root -Leaf
 if ($fail.Count -eq 0 -and $warn.Count -eq 0) {
-    Write-Host "[LSP检查] $RootName 全部通过"
+    Write-Output "[LSP检查] $RootName 全部通过"
 } else {
-    $fail | ForEach-Object { Write-Host "[失败] $_" }
-    $warn | ForEach-Object { Write-Host "[警告] $_" }
-    Write-Host ("[LSP检查] 失败 {0} 项，警告 {1} 项" -f $fail.Count, $warn.Count)
+    $fail | ForEach-Object { Write-Output "[失败] $_" }
+    $warn | ForEach-Object { Write-Output "[警告] $_" }
+    Write-Output ("[LSP检查] 失败 {0} 项，警告 {1} 项" -f $fail.Count, $warn.Count)
 }
 if ($fail.Count -gt 0) { exit 1 }
 exit 0
