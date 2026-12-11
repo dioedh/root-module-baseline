@@ -1,3 +1,12 @@
+# ---------------------------------------------------------------------------
+# 模块目录之外的脚本：Magisk 侧 boot-completed.sh 会被装成
+# /data/adb/service.d/<id>-boot-completed.sh，uninstall 兜底脚本也在同一目录。
+# 它们不随模块目录删除，这里按 id 精确回收，避免卸载后仍被开机拉起。
+# 下面按模块目录名取 id，取不到就跳过。
+# ---------------------------------------------------------------------------
+_modid=${MODPATH##*/}
+[ -n "$_modid" ] && rm -f "/data/adb/service.d/$_modid-boot-completed.sh" "/data/adb/service.d/$_modid-uninstall.sh" 2>/dev/null
+
 # Don't modify anything after this
 if [ -f $INFO ]; then
   while read LINE; do
