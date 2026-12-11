@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 1
+# suite: 2
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -108,14 +108,27 @@ if (-not $hasCustom) {
 #    这是会丢东西的事故，所以判 FAIL 而不是 WARN。
 $dirName = Split-Path -Path $Root -Leaf
 $parentName = Split-Path -Path (Split-Path -Path $Root -Parent) -Leaf
-if ($parentName -eq 'modules' -and $prop.ContainsKey('id')) {
-    if ($prop['id'] -ne $dirName) {
+# 唯一性检查不能只在"父目录叫 modules"时才做：拿 -Root 指向仓库外（模块还没搬进来、
+# 或本地另起目录开发）时，旧实现会一声不响地跳过，而重复 id 恰恰在这时最容易发生。
+# 改成向上找 modules\ 目录，找到就查；一个都找不到才明确提示跳过。
+$modsDir = $null
+$probe = Split-Path -Path $Root -Parent
+while ($probe) {
+    $cand = Join-Path $probe 'modules'
+    if ((Test-Path -LiteralPath $cand -PathType Container) -and ((Resolve-Path -LiteralPath $cand).Path -ne $Root)) {
+        $modsDir = (Resolve-Path -LiteralPath $cand).Path
+        break
+    }
+    $up = Split-Path -Path $probe -Parent
+    if ([string]::IsNullOrEmpty($up) -or $up -eq $probe) { break }
+    $probe = $up
+}
+if ($prop.ContainsKey('id')) {
+    if ($parentName -eq 'modules' -and $prop['id'] -ne $dirName) {
         Add-Result 'WARN' "id 与目录名不一致（目录 $dirName / id $($prop['id'])），不影响运行但容易混淆"
     }
-    $modsDir = Split-Path -Path (Split-Path -Path $Root -Parent) -Parent
-    $modsDir = Join-Path $modsDir 'modules'
     $dup = @()
-    if (Test-Path -LiteralPath $modsDir) {
+    if ($modsDir) {
         foreach ($d in (Get-ChildItem -LiteralPath $modsDir -Directory)) {
             if ($d.FullName -eq $Root) { continue }
             $p2 = Join-Path $d.FullName 'module.prop'
@@ -126,11 +139,15 @@ if ($parentName -eq 'modules' -and $prop.ContainsKey('id')) {
                 }
             }
         }
-    }
-    if ($dup.Count -gt 0) {
-        Add-Result 'FAIL' "id 与其他模块重复，会互相覆盖：$($prop['id']) 也存在于 $($dup -join ', ')"
+        if ($dup.Count -gt 0) {
+            Add-Result 'FAIL' "id 与其他模块重复，会互相覆盖：$($prop['id']) 也存在于 $($dup -join ', ')"
+        } else {
+            Add-Result 'OK' "id 在仓库内唯一：$($prop['id'])"
+        }
     } else {
-        Add-Result 'OK' "id 在仓库内唯一：$($prop['id'])"
+        # 独立目录/独立仓库：库里就这一个模块，不存在同 id 覆盖的风险，
+        # 报 OK 但把"没查"这件事说明白，不假装查过。
+        Add-Result 'OK' '不在骨架仓库 modules\ 下，跳过同仓 id 唯一性检查（独立仓库只有一个模块，无覆盖风险）'
     }
 }
 
@@ -262,27 +279,46 @@ if ($hasWebroot -and -not $hasAction) {
 #      - 写成 `${0%/*}` 这类从脚本路径推导的：结果通常与注入值相同，能跑，但没必要，只提示；
 #      - 写成 /data/adb/modules/xxx 这类硬编码绝对路径：模块一旦被改名或装到别处就指向空目录，
 #        删文件、写配置全落空，而且不报错，这种直接判失败。
+# 12) 生命周期脚本里的 MODPATH / MODDIR / MODID
+#    分三种写法，三种待遇不一样：
+#      - 硬编码绝对路径（/data/adb/modules/xxx）：模块改名或换位置后必然指错目录，
+#        删文件、写配置全落空且不报错，直接判 FAIL。
+#      - 裸赋值 ${0%/*}：能用，但原生 Magisk 模式（没有 common/functions.sh）启动时
+#        并不会注入这三个变量（实测 /proc/<pid>/environ 里只有 PWD=/），
+#        裸赋值等于把注入值覆盖掉，换到 MMT 环境反而丢掉了安装期注入的路径。判 WARN，
+#        建议改成兜底写法。
+#      - 兜底写法 : "${MODDIR:=${0%/*}}"：有注入用注入值，没有才自己算，是骨架模板
+#        自己的写法，判 OK。旧版把这种也当"自己声明"判 WARN，与模板冲突。
 $lifecycle = @('post-fs-data.sh', 'service.sh', 'boot-completed.sh', 'uninstall.sh', 'action.sh')
 $sec12 = 0
+$sec12fallback = 0
 foreach ($n in $lifecycle) {
     $p = Join-Path $Root $n
     if (-not (Test-Path -LiteralPath $p)) { continue }
     $idx = 0
     foreach ($line in (Get-Content -LiteralPath $p -Encoding UTF8)) {
         $idx++
+        if ($line -match '\$\{(MODPATH|MODDIR|MODID):=') { $sec12fallback++; continue }
         if ($line -match '^\s*(?:export\s+)?(MODPATH|MODDIR|MODID)\s*=\s*(.+?)\s*$') {
             $sec12++
             $varName = $Matches[1]
             $varVal = $Matches[2]
             if ($varVal -match '\$\{?0') {
-                Add-Result 'WARN' ("{0} 第 {1} 行自己给 {2} 赋值，MMT 已注入，直接用注入值即可" -f $n, $idx, $varName)
+                $hint = ': "${' + $varName + ':=' + '${0%/*}}"'
+                Add-Result 'WARN' ("{0} 第 {1} 行裸赋值 {2}：原生 Magisk 模式启动时不注入该变量，建议改成 {3}" -f $n, $idx, $varName, $hint)
             } else {
                 Add-Result 'FAIL' ("{0} 第 {1} 行把 {2} 写死成 {3}，模块改名或换装载位置后必然指错目录" -f $n, $idx, $varName, $varVal)
             }
         }
     }
 }
-if ($sec12 -eq 0) { Add-Result 'OK' '生命周期脚本未自行声明 MODPATH/MODDIR/MODID' }
+if ($sec12 -eq 0) {
+    if ($sec12fallback -gt 0) {
+        Add-Result 'OK' ("生命周期脚本用兜底写法取模块路径（$sec12fallback 处），有注入用注入、没有自己算")
+    } else {
+        Add-Result 'OK' '生命周期脚本未自行声明 MODPATH/MODDIR/MODID'
+    }
+}
 
 # 13) post-fs-data 阶段不许阻塞
 #    这个阶段 Magisk 要等脚本返回才继续后面的挂载，超过约 10 秒会明显拖慢开机，
@@ -362,8 +398,14 @@ if (-not (Test-Path -LiteralPath $featPath)) {
     } else {
         $vtxt = if (Test-Path -LiteralPath $probePath) { Get-Content -LiteralPath $probePath -Raw -Encoding UTF8 } else { '' }
         $missing = @()
+        # 认两种写法：直接 echo "名称|OK|说明"，或者 ok "名称" "说明" 这类封装函数。
+        # 旧实现只认前一种字面串，逼着模块把每个检查拆成多行重复 echo，等于为了让检查
+        # 通过而牺牲脚本结构——检查该迁就正常写法，不是反过来。
         foreach ($n in $need) {
-            if ($vtxt -notmatch [regex]::Escape($n + '|OK|') -and $vtxt -notmatch [regex]::Escape($n + '|FAIL|')) { $missing += $n }
+            $esc = [regex]::Escape($n)
+            $literal = ($vtxt -match ($esc + '\|(OK|FAIL)\|'))
+            $helper = ($vtxt -match ("(?m)(?:^|[\s;{])(?:ok|ng|fail|pass)\s+[""']" + $esc + "[""']"))
+            if (-not $literal -and -not $helper) { $missing += $n }
         }
         if ($missing.Count -gt 0) {
             Add-Result 'FAIL' ('features.md 里这些功能在 verify.sh 里没有对应检查项：' + ($missing -join '、'))

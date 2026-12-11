@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 装机后运行时检测
-# suite: 1
+# suite: 2
 #
 # 用法:
 #   .\tools\verify.ps1                      # 读 module.prop 的 id，自动选唯一在线设备
@@ -247,14 +247,21 @@ if (-not $hasMain -and -not $hasUpd) {
 }
 
 # ---- 5. 进程 ----
-$psOut = @(Dev "ps -A -o PID,NAME 2>/dev/null | grep -i -- '$Id' | grep -v grep | head -n 5")
+# 只查 NAME 会漏掉绝大多数 zip 型模块：常驻进程往往是 "sh /data/adb/modules/<id>/xxx.sh"，
+# NAME 是 sh / busybox，只有 ARGS（命令行）里才有模块名。旧的只查 NAME 实现，
+# 对这类模块永远返回"没找到"，等于这一段白跑。先查 ARGS，取不到再退回 NAME。
+$psOut = @(Dev "ps -A -o PID,ARGS 2>/dev/null | grep -i -- '$Id' | grep -v grep | head -n 5")
 $psOut = @($psOut | Where-Object { $_ -match '\S' })
+if ($psOut.Count -eq 0) {
+    $psOut = @(Dev "ps -A -o PID,NAME 2>/dev/null | grep -i -- '$Id' | grep -v grep | head -n 5")
+    $psOut = @($psOut | Where-Object { $_ -match '\S' })
+}
 if (-not $hasMain) {
     Add-Row 'SKIP' '进程' '未安装，跳过'
 } elseif ($psOut.Count -gt 0) {
     Add-Row 'PASS' '进程' ("命中 " + $psOut.Count + " 个：" + (($psOut | ForEach-Object { $_.Trim() }) -join ' / '))
 } else {
-    Add-Row 'SKIP' '进程' "没找到名字含 $Id 的进程（仅作参考：daemon 改名或只在启动期短暂存在，属正常）"
+    Add-Row 'SKIP' '进程' "没找到命令行或名字含 $Id 的进程（仅作参考：daemon 改名或只在启动期短暂存在，属正常）"
 }
 
 # ---- 6. 功能探针 ----
@@ -313,10 +320,12 @@ echo "__RC__$?"
 }
 
 # ---- 7. 日志 ----
+# 发布规范要求持久数据写到 /data/adb/<id>/ 而不是模块目录，日志通常也在那里。
+# 只扫模块目录的 run/*.log 时，这类模块的日志一条都看不到，只能退回 logcat 碰运气。
 if ($hasMain) {
     $logScript = @'
 logcat -d -t 4000 2>/dev/null | grep -i -- "__ID__" | tail -n 10
-for f in /data/adb/modules/__ID__/run/*.log; do
+for f in /data/adb/modules/__ID__/run/*.log /data/adb/__ID__/log/*.log /data/adb/__ID__/*.log; do
   [ -f "$f" ] && echo "== $f" && tail -n 5 "$f"
 done
 echo "LOGEND"
@@ -326,7 +335,7 @@ echo "LOGEND"
     if ($logLines.Count -gt 0) {
         Add-Row 'PASS' '日志' ("最近 " + $logLines.Count + " 行，末行：" + ($logLines[-1].Trim()))
     } else {
-        Add-Row 'SKIP' '日志' 'logcat 与 run/*.log 都没有该模块的近期输出'
+        Add-Row 'SKIP' '日志' 'logcat 与 run/*.log、/data/adb/<id>/log 都没有该模块的近期输出'
     }
 } else {
     Add-Row 'SKIP' '日志' '未安装，跳过'

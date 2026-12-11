@@ -205,7 +205,16 @@ cd D:\工作流目录\模块开发基线
 | `service.sh` | 开机后期，与系统并行 | 不是前台进程，要常驻得自己管循环 |
 | `boot-completed.sh` | 系统完全开机后 | Magisk 下 MMT 会自动加开机等待，别再自己写等待循环 |
 
-三个脚本里都**不要自己声明** `MODPATH`/`MODDIR`/`MODID`，MMT 安装时会自动注入。
+三个脚本里**不许把模块路径写死**（`/data/adb/modules/xxx` 这类，`check.ps1` 直接判失败）。`MODPATH`/`MODDIR`/`MODID` 的取法分两种情况：
+
+- **MMT 模式**（自带 `common/functions.sh`）：安装与运行阶段都会注入，直接用注入值。
+- **Magisk 原生模式**（只有 `customize.sh`，骨架默认形态）：**启动时不注入**——实测 `/proc/<pid>/environ` 里只有 `PWD=/`。所以必须自己兜底，骨架三个模板用的都是这一行：
+
+```sh
+: "${MODDIR:=${0%/*}}"
+```
+
+意思是"有注入用注入值，没有就按脚本路径自己算"。裸写 `MODDIR=${0%/*}` 也能跑，但会把安装期注入的值覆盖掉，`check.ps1` 给 WARN 并提示换成兜底写法。
 
 ---
 

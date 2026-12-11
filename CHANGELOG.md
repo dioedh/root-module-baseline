@@ -6,6 +6,14 @@
 
 ## 2026-12-11
 
+- 修 `MODDIR` 前提错误：README 原写"三个脚本里不要自己声明 MODDIR，MMT 会注入"，但实测 Magisk 原生模式启动时**不注入**（`/proc/<pid>/environ` 里只有 `PWD=/`），而骨架三个模板自己用的就是兜底写法 `: "${MODDIR:=${0%/*}}"`，文档否掉了自己的模板。README 改为按 MMT / 原生两种模式分别说明，模板不动；`check.ps1` 第 12 项把兜底写法判 OK，裸赋值 `MODDIR=${0%/*}` 仍判 WARN（会把注入值覆盖掉）并提示改成兜底，硬编码绝对路径仍判 FAIL
+- zip 线 `verify.ps1` 进程段改查 `ARGS`：原来只查 `ps -A -o PID,NAME`，而 zip 型模块的常驻进程 NAME 是 `sh` / `busybox`，模块名只在命令行里，导致这一段对这类模块**永远 SKIP**，等于没测。现在先查 `PID,ARGS`，取不到再退回 `PID,NAME`
+- zip 线 `verify.ps1` 日志段补扫 `/data/adb/<id>/log/*.log` 与 `/data/adb/<id>/*.log`：发布规范要求持久数据放 `/data/adb/<id>/`，而旧实现只扫模块目录的 `run/*.log`，日志放在规范位置反而一条都读不到
+- `check.ps1` 功能清单对账放宽：原来只认 `名称|OK|` 字面串，逼着模块把每个检查拆成多行重复 `echo`；现在同时接受 `ok "名称" "说明"` 这类封装函数写法（`ok|ng|fail|pass` 任一）
+- `check.ps1` id 唯一性检查不再静默跳过：原来只在"父目录叫 modules"时才做，用 `-Root` 指向仓库外时一声不响略过；现在向上找 `modules\` 目录，找到就查，确实不在骨架仓库内的独立模块报 OK 并说明"没查、但无覆盖风险"
+- 发布规范第 8 节补日志位置约定，与 `verify.ps1` 的扫描路径对齐
+- 两个 `check.ps1` / `verify.ps1` 套件号升到 `# suite: 2`：套件改了就升号，模块看第二行判断自己那份是不是旧的
+
 - 修编码：`LSP骨架\build.ps1` 与 `LSP骨架\tools\check.ps1` 此前是无 BOM UTF-8，而 `.editorconfig` 要求 `.ps1` 带 BOM + CRLF。Windows PowerShell 5.1 读无 BOM 文件会按 GBK 解析中文注释，直接 ParserError 崩掉；PowerShell 7 不报错，所以一直没暴露。两个文件已补回 BOM 并统一 CRLF
 - `build.ps1` 版本递增支持 `v` 前缀：`check.ps1` 一直允许 `v1.2.3` 这种写法，但递增时 `[int]'v1'` 会直接抛异常，带 v 的模块根本打不了包。现在前缀原样保留，只在裸数字上进位
 - zip 线 `verify.ps1` 补一处漏判：以前只把"跑过的阶段"列出来，`service.sh` 该跑没跑也会判通过；现在某阶段本次开机没执行（文件不存在或时间戳早于本次开机）会写进结论并降为提示。同时删掉一条从未创建过文件的 `logtail` 清理命令
