@@ -16,4 +16,15 @@
 : "${MODDIR:=${0%/*}}"
 : "${MODPATH:=$MODDIR}"
 
+# ---- 动态检测：进入打点（整段可删，删掉不影响模块运行）----
+_RUN=$MODDIR/run
+mkdir -p "$_RUN" 2>/dev/null
+echo "$(date +%s)" > "$_RUN/boot.start" 2>/dev/null
+# ---- 打点结束 ----
+
 # 你的逻辑写在下面。默认什么都不做。
+
+# ---- 动态检测：退出打点（整段可删）----
+_rc=$?
+echo "$(date +%s) $_rc" > "$_RUN/boot.end" 2>/dev/null
+# ---- 打点结束 ----

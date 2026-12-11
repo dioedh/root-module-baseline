@@ -1,0 +1,349 @@
+﻿# 模块基线 · 装机后运行时检测
+#
+# 用法:
+#   .\tools\verify.ps1                      # 读 module.prop 的 id，自动选唯一在线设备
+#   .\tools\verify.ps1 -Device 192.168.1.60:5555
+#   .\tools\verify.ps1 -Id mymodule -NoProbe
+#   .\tools\verify.ps1 -Json                # 机器可读输出
+#
+# 与 check.ps1 的分工，边界很硬：
+#   check.ps1  = 打包前，只看本地文件，不碰设备（静态）
+#   verify.ps1 = 装机后，只看设备状态，不读源码（动态）
+#   两者互不调用，互不依赖。check 过不代表能跑，verify 过不代表包是对的。
+#
+# 判定依据来自骨架内置的生命周期打点：
+#   每个阶段执行时写 run/<stage>.start 和 run/<stage>.end
+#     没有 .start        -> 这一段本次开机从未执行
+#     有 .start 无 .end  -> 中途退出，或被 post-fs-data 的 10 秒上限强杀
+#   时间戳早于本次开机时刻 -> 那是上一次开机留下的，本次没跑
+# 如果模块把打点整段删了，本脚本只能说"未见执行记录"，无法定位卡在哪一步。
+#
+# 功能效果靠模块根目录的 verify.sh 探针（可选）：
+#   存在即执行，返回 0 视为功能正常，非 0 视为异常，输出原样带回。
+#   骨架不知道每个模块的功能语义，只有模块自己知道"什么算跑通了"。
+#
+# 本脚本只读设备，唯一写操作是推送探针到 /data/local/tmp 并在结束后删除。
+# 绝不重启设备。
+
+param(
+    [string]$Root = '',
+    [string]$Id = '',
+    [string]$Adb = '',
+    [string]$Device = '',
+    [switch]$NoProbe,
+    [switch]$Json
+)
+
+$ErrorActionPreference = 'Stop'
+
+if ([string]::IsNullOrWhiteSpace($Root)) { $Root = Split-Path -Parent $PSScriptRoot }
+$Root = (Resolve-Path -LiteralPath $Root).Path
+
+# ---- 0. 本地 module.prop ----
+$propPath = Join-Path $Root 'module.prop'
+if (-not (Test-Path -LiteralPath $propPath)) { throw "找不到 $propPath，请在模块目录下运行" }
+$prop = @{}
+foreach ($l in (Get-Content -LiteralPath $propPath -Encoding UTF8)) {
+    if ($l -match '^\s*([A-Za-z0-9_.-]+)\s*=(.*)$') { $prop[$Matches[1]] = $Matches[2].Trim() }
+}
+if ([string]::IsNullOrWhiteSpace($Id)) { $Id = $prop['id'] }
+if ([string]::IsNullOrWhiteSpace($Id)) { throw 'module.prop 里没有 id，用 -Id 指定' }
+if ($Id -notmatch '^[A-Za-z][A-Za-z0-9_.-]*$') { throw "id 不合法: $Id" }
+$localVer = $prop['version']
+$localCode = $prop['versionCode']
+
+# ---- 1. adb 与设备 ----
+if ([string]::IsNullOrWhiteSpace($Adb)) {
+    $cands = @(
+        'C:\Users\83845\platform-tools\adb.exe',
+        (Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe')
+    )
+    $Adb = $cands | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    if (-not $Adb) { $c = Get-Command adb -ErrorAction SilentlyContinue; if ($c) { $Adb = $c.Source } }
+}
+if (-not $Adb -or -not (Test-Path -LiteralPath $Adb)) { throw '找不到 adb.exe，用 -Adb 指定路径' }
+
+$devices = @(& $Adb devices 2>&1 |
+    Where-Object { $_ -match '^\S+\s+device$' } |
+    ForEach-Object { ($_ -split '\s+')[0] })
+if ($devices.Count -eq 0) { throw '没有在线设备（无线调试先 adb connect）' }
+if ([string]::IsNullOrWhiteSpace($Device)) {
+    if ($devices.Count -gt 1) { throw ("有多台设备，用 -Device 指定：" + ($devices -join ', ')) }
+    $Device = $devices[0]
+}
+if ($devices -notcontains $Device) { throw "设备 $Device 不在在线列表：$($devices -join ', ')" }
+
+$hasBase64 = (((& $Adb -s $Device shell 'which base64' 2>&1) -join '')).Trim()
+if (-not $hasBase64) { throw '设备上没有 base64，无法安全传命令（toybox 自带，缺了说明系统被裁剪）' }
+
+# 设备命令统一走 base64：避免引号、$、反引号在 adb shell 与 su 之间被层层解析
+# 必须先压成 LF：Windows 上的 here-string 带 CRLF，sh 收到 \r 会把 "do" 当成 "do\r"，
+# 报 unexpected 'do' 这种看不出原因的语法错误
+function Dev([string]$cmd) {
+    $c = $cmd -replace "`r`n", "`n" -replace "`r", "`n"
+    $b = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($c))
+    $o = & $Adb -s $Device shell "echo $b | base64 -d | su -c sh" 2>&1
+    return @($o | ForEach-Object { "$_" })
+}
+
+$modDir = "/data/adb/modules/$Id"
+$updDir = "/data/adb/modules_update/$Id"
+$runDir = "$modDir/run"
+
+$rows = New-Object System.Collections.Generic.List[object]
+function Add-Row([string]$level, [string]$stage, [string]$msg) {
+    $rows.Add([pscustomobject]@{ Level = $level; Stage = $stage; Msg = $msg })
+}
+
+# ---- 2. 时间基准：本次开机时刻 ----
+$nowTxt = ((Dev 'date +%s') -join '').Trim()
+$now = 0
+if (-not [long]::TryParse($nowTxt, [ref]$now)) { throw "读不到设备时间：$nowTxt" }
+$upTxt = ((Dev 'cat /proc/uptime') -join ' ').Trim()
+$upSec = 0.0
+[void][double]::TryParse((($upTxt -split '\s+') | Select-Object -First 1), [ref]$upSec)
+$bootT = $now - [long]$upSec
+$uptimeH = [math]::Round($upSec / 3600.0, 1)
+
+function Rel([long]$t) {
+    if ($t -le 0) { return '—' }
+    $d = [long]($t - $bootT)
+    if ($d -lt 0) { return '上一次开机' }
+    if ($d -lt 60) { return "开机后 $d 秒" }
+    if ($d -lt 3600) { return "开机后 $([math]::Round($d/60.0)) 分钟" }
+    return "开机后 $([math]::Round($d/3600.0,1)) 小时"
+}
+
+# ---- 3. 落位与启用状态（一次取全）----
+$stateScript = @'
+D=/data/adb/modules/__ID__
+U=/data/adb/modules_update/__ID__
+for p in "$D/module.prop" "$U/module.prop"; do
+  if [ -f "$p" ]; then echo "PROP $p"; else echo "NOPROP $p"; fi
+done
+for m in disable remove update; do
+  if [ -f "$D/$m" ]; then echo "FLAG $m 1"; else echo "FLAG $m 0"; fi
+done
+if [ -f "$D/module.prop" ]; then sed -n 's/^version=//p' "$D/module.prop"; fi
+echo "END"
+'@ -replace '__ID__', $Id
+
+$st = Dev $stateScript
+$hasMain = ($st -join "`n") -match "PROP $modDir/module.prop"
+$hasUpd = ($st -join "`n") -match "PROP $updDir/module.prop"
+$flag = @{ disable = $false; remove = $false; update = $false }
+foreach ($line in $st) {
+    if ($line -match '^FLAG (\w+) 1$') { $flag[$Matches[1]] = $true }
+}
+$devVer = ((& { $idx = [array]::IndexOf($st, 'END'); if ($idx -gt 0) { $st[$idx - 1] } else { '' } }) + '').Trim()
+
+if ($hasMain) {
+    $msg = "已落位 $modDir"
+    if ($devVer -and $localVer -and $devVer -ne $localVer) { $msg += "（设备 $devVer / 本地 $localVer 不一致）" }
+    Add-Row 'PASS' '安装' $msg
+} elseif ($hasUpd) {
+    Add-Row 'WARN' '安装' "还在 $updDir，尚未合并进 modules（需要重启）"
+} else {
+    Add-Row 'FAIL' '安装' "设备上没有 $Id，模块未安装"
+}
+
+if (-not $hasMain -and -not $hasUpd) {
+    Add-Row 'SKIP' '启用' '未安装，跳过'
+} elseif ($flag.disable) {
+    Add-Row 'FAIL' '启用' '存在 disable 标记：模块被管理器禁用，所有脚本都不会执行'
+} elseif ($flag.remove) {
+    Add-Row 'FAIL' '启用' '存在 remove 标记：模块标记为待卸载（删掉该文件可恢复）'
+} elseif ($flag.update) {
+    Add-Row 'WARN' '启用' '存在 update 标记：本次开机用的是旧版本，重启后才切到新版本'
+} else {
+    Add-Row 'PASS' '启用' '未被禁用'
+}
+
+# ---- 4. 生命周期打点 ----
+$markScript = @'
+R=/data/adb/modules/__ID__/run
+for s in pfd svc boot; do
+  for k in start end; do
+    f=$R/$s.$k
+    if [ -f "$f" ]; then echo "MARK $s.$k $(stat -c %Y "$f" 2>/dev/null) $(cat "$f" 2>/dev/null | tr -d '\n')"; fi
+  done
+done
+echo "MARKEND"
+'@ -replace '__ID__', $Id
+
+$mk = Dev $markScript
+$mark = @{}
+foreach ($line in $mk) {
+    if ($line -match '^MARK (\w+)\.(\w+) (\d+) ?(.*)$') {
+        $mark["$($Matches[1]).$($Matches[2])"] = @{ T = [long]$Matches[3]; V = $Matches[4].Trim() }
+    }
+}
+
+$stageName = @{ pfd = 'post-fs-data'; svc = 'service'; boot = 'boot-completed' }
+$execParts = @()
+$neverRan = @()
+$halfRan = @()
+foreach ($s in @('pfd', 'svc', 'boot')) {
+    $stKey = "$s.start"
+    if (-not $mark.ContainsKey($stKey)) { continue }
+    $t = $mark[$stKey].T
+    if ($t -lt $bootT) { continue }   # 上次开机留下的，不算本次执行
+    $txt = "$($stageName[$s]) $(Rel $t)"
+    if ($mark.ContainsKey("$s.end")) {
+        $rc = $mark["$s.end"].V
+        if ($rc -and $rc -match '\s(\d+)$') { $txt += " (退出码 $($Matches[1]))" }
+        $txt += ' ✓'
+    } else {
+        $txt += ' 无结束标记'
+        $halfRan += $stageName[$s]
+    }
+    $execParts += $txt
+}
+foreach ($s in @('pfd', 'svc', 'boot')) {
+    if (-not $mark.ContainsKey("$s.start")) { $neverRan += $stageName[$s] }
+}
+
+if (-not $hasMain -and -not $hasUpd) {
+    Add-Row 'SKIP' '执行' '未安装，跳过'
+} elseif ($execParts.Count -eq 0) {
+    # 先分清"模块压根没集成打点"和"集成了但没跑"：
+    # 前者是旧模块，本脚本无从而知，判失败属于冤枉；
+    # 后者才是真问题，必须报出来。
+    $traceMarked = $false
+    foreach ($n in @('post-fs-data.sh', 'service.sh', 'boot-completed.sh')) {
+        $pp = Join-Path $Root $n
+        if (Test-Path -LiteralPath $pp) {
+            $tt = Get-Content -LiteralPath $pp -Raw
+            if ($tt -match '(pfd|svc|boot)\.start') { $traceMarked = $true }
+        }
+    }
+    if (-not $traceMarked) {
+        Add-Row 'SKIP' '执行' '该模块的生命周期脚本里没有打点标记，无法判断执行状态（要启用动态检测，从 模块基线 重新取脚本）'
+    } elseif ($mark.Keys.Count -gt 0) {
+        Add-Row 'FAIL' '执行' '有过执行记录，但全是上一次开机留下的；本次开机一次都没跑'
+    } else {
+        Add-Row 'FAIL' '执行' 'run/ 下没有任何打点：本次开机从未执行（热激活后未重启，或模块目录不可写）'
+    }
+} else {
+    $lvl = if ($halfRan.Count -gt 0) { 'WARN' } else { 'PASS' }
+    Add-Row $lvl '执行' ($execParts -join ' · ')
+}
+
+# ---- 5. 进程 ----
+$psOut = @(Dev "ps -A -o PID,NAME 2>/dev/null | grep -i -- '$Id' | grep -v grep | head -n 5")
+$psOut = @($psOut | Where-Object { $_ -match '\S' })
+if (-not $hasMain) {
+    Add-Row 'SKIP' '进程' '未安装，跳过'
+} elseif ($psOut.Count -gt 0) {
+    Add-Row 'PASS' '进程' ("命中 " + $psOut.Count + " 个：" + (($psOut | ForEach-Object { $_.Trim() }) -join ' / '))
+} else {
+    Add-Row 'SKIP' '进程' "没找到名字含 $Id 的进程（仅作参考：daemon 改名或只在启动期短暂存在，属正常）"
+}
+
+# ---- 6. 功能探针 ----
+$probe = Join-Path $Root 'verify.sh'
+if ($NoProbe) {
+    Add-Row 'SKIP' '功能' '已用 -NoProbe 跳过'
+} elseif (-not (Test-Path -LiteralPath $probe)) {
+    Add-Row 'SKIP' '功能' '模块根目录没有 verify.sh（可选，建议补一个：真正验证功能是否可用）'
+} elseif (-not $hasMain) {
+    Add-Row 'SKIP' '功能' '未安装，跳过'
+} else {
+    $remote = "/data/local/tmp/$Id.probe.sh"
+    & $Adb -s $Device push $probe $remote 2>&1 | Out-Null
+    $pc = @'
+export MODDIR=__MOD__
+export MODPATH=__MOD__
+export MODID=__ID__
+sh /data/local/tmp/__ID__.probe.sh 2>&1
+echo "__RC__$?"
+'@ -replace '__MOD__', $modDir -replace '__ID__', $Id
+    $po = Dev $pc
+    Dev "rm -f $remote" | Out-Null
+
+    $rc = $null
+    $body = New-Object System.Collections.Generic.List[string]
+    foreach ($line in $po) {
+        if ($line -match '^__RC__(\d+)$') { $rc = [int]$Matches[1]; continue }
+        if ($line.Trim()) { $body.Add($line.Trim()) }
+    }
+    $tail = if ($body.Count -gt 0) { ($body | Select-Object -Last 4) -join ' | ' } else { '（无输出）' }
+    if ($null -eq $rc) {
+        Add-Row 'FAIL' '功能' "探针没有返回退出码，可能被强杀：$tail"
+    } elseif ($rc -eq 0) {
+        Add-Row 'PASS' '功能' "verify.sh 返回 0：$tail"
+    } else {
+        Add-Row 'FAIL' '功能' "verify.sh 返回 $rc：$tail"
+    }
+}
+
+# ---- 7. 日志 ----
+if ($hasMain) {
+    $logScript = @'
+logcat -d -t 4000 2>/dev/null | grep -i -- "__ID__" | tail -n 10
+rm -f /data/local/tmp/__ID__.logtail
+for f in /data/adb/modules/__ID__/run/*.log; do
+  [ -f "$f" ] && echo "== $f" && tail -n 5 "$f"
+done
+echo "LOGEND"
+'@ -replace '__ID__', $Id
+    $lg = @(Dev $logScript)
+    $logLines = @($lg | Where-Object { $_ -match '\S' -and $_ -notmatch '^LOGEND$' })
+    if ($logLines.Count -gt 0) {
+        Add-Row 'PASS' '日志' ("最近 " + $logLines.Count + " 行，末行：" + ($logLines[-1].Trim()))
+    } else {
+        Add-Row 'SKIP' '日志' 'logcat 与 run/*.log 都没有该模块的近期输出'
+    }
+} else {
+    Add-Row 'SKIP' '日志' '未安装，跳过'
+}
+
+# ---- 8. 结论 ----
+$fails = @($rows | Where-Object { $_.Level -eq 'FAIL' })
+$warns = @($rows | Where-Object { $_.Level -eq 'WARN' })
+
+$verdict = if ($fails.Count -eq 0 -and $warns.Count -eq 0) {
+    $probeRow = $rows | Where-Object { $_.Stage -eq '功能' } | Select-Object -First 1
+    if ($probeRow -and $probeRow.Level -eq 'PASS') {
+        '模块已安装、已启用，本次开机正常执行，功能探针通过'
+    } else {
+        '模块已安装、已启用，本次开机正常执行（未提供 verify.sh，功能效果未验证）'
+    }
+} elseif ($fails.Count -gt 0) {
+    '有问题：' + (($fails | ForEach-Object { "$($_.Stage) - $($_.Msg)" }) -join '；')
+} else {
+    '基本正常，有提示：' + (($warns | ForEach-Object { "$($_.Stage) - $($_.Msg)" }) -join '；')
+}
+
+if ($Json) {
+    [pscustomobject]@{
+        id        = $Id
+        device    = $Device
+        version   = $localVer
+        versionCode = $localCode
+        uptimeH   = $uptimeH
+        rows      = $rows
+        fails     = $fails.Count
+        warns     = $warns.Count
+        verdict   = $verdict
+    } | ConvertTo-Json -Depth 4
+} else {
+    Write-Output ''
+    Write-Output ("模块 {0}  {1} (versionCode {2})" -f $Id, $localVer, $localCode)
+    Write-Output ("设备 {0}   已开机 {1} 小时" -f $Device, $uptimeH)
+    Write-Output ''
+    $i = 0
+    foreach ($r in $rows) {
+        $i++
+        $tag = switch ($r.Level) {
+            'PASS' { '通过' } 'FAIL' { '失败' } 'WARN' { '提示' } default { '跳过' }
+        }
+        Write-Output ("[{0}] {1,-10} {2}   {3}" -f $i, $r.Stage, $tag, $r.Msg)
+    }
+    Write-Output ''
+    Write-Output ('--- 结论：' + $verdict)
+    $total = @($rows | Where-Object { $_.Level -ne 'SKIP' }).Count
+    Write-Output ("--- {0} 项检测：{1} 失败, {2} 提示" -f $total, $fails.Count, $warns.Count)
+}
+
+if ($fails.Count -gt 0) { exit 1 } else { exit 0 }

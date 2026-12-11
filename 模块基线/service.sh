@@ -13,4 +13,18 @@
 : "${MODDIR:=${0%/*}}"
 : "${MODPATH:=$MODDIR}"
 
+# ---- 动态检测：进入打点（整段可删，删掉不影响模块运行）----
+_RUN=$MODDIR/run
+mkdir -p "$_RUN" 2>/dev/null
+echo "$(date +%s)" > "$_RUN/svc.start" 2>/dev/null
+# ---- 打点结束 ----
+
 # 你的逻辑写在下面。默认什么都不做。
+
+# ---- 动态检测：退出打点（整段可删）----
+# 常驻型模块（末尾 exec 守护进程、或写成死循环）不会执行到这里，
+# 这是设计如此：verify 只把 svc.start 当"启动过"的证据，
+# 有没有真在跑靠进程和功能探针判断，不靠这个 end。
+_rc=$?
+echo "$(date +%s) $_rc" > "$_RUN/svc.end" 2>/dev/null
+# ---- 打点结束 ----

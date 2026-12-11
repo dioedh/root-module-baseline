@@ -49,6 +49,18 @@ if ([string]::IsNullOrWhiteSpace($Adb)) {
 }
 if (-not $Adb -or -not (Test-Path -LiteralPath $Adb)) { throw '找不到 adb.exe，用 -Adb 指定路径' }
 
+# 设备命令统一走 base64：把整段 sh 原样交给设备执行。
+# 不能再用 "su -c '...'" 拼字符串 —— 命令里带 > /dev/null 2>&1 & 时，
+# 会被 PowerShell、adb、sh 中的某一层吃掉，表现是"打印了 ACTIVATED 但脚本根本没跑"，
+# 这种失败不报错、不留痕，是最难查的一类。
+# 同时必须压成 LF：here-string 带来的 \r 会让 sh 报 unexpected 'do' 之类的假语法错误。
+function Dev([string]$cmd) {
+    $c = $cmd -replace "`r`n", "`n" -replace "`r", "`n"
+    $b = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($c))
+    $o = & $Adb shell "echo $b | base64 -d | su -c sh" 2>&1
+    return @($o | ForEach-Object { "$_" })
+}
+
 # ---- 2. 找 zip ----
 if ([string]::IsNullOrWhiteSpace($Zip)) {
     $dist = Join-Path $Root 'dist'
@@ -110,8 +122,8 @@ Step ("推送 {0} ms" -f $tPush.ElapsedMilliseconds)
 $tInst = [Diagnostics.Stopwatch]::StartNew()
 $clean = if ($NoClean) { '' } else { "rm -f $remote" }
 # 回读优先 modules，退回 modules_update —— 新装模块文件在 update 目录
-$cmd = "su -c 'magisk --install-module $remote; echo __MB_MARK__; cat $modDir/module.prop 2>/dev/null; echo __MB_UPD__; cat $updDir/module.prop 2>/dev/null; $clean'"
-$out = & $Adb shell $cmd 2>&1
+$cmd = "magisk --install-module $remote; echo __MB_MARK__; cat $modDir/module.prop 2>/dev/null; echo __MB_UPD__; cat $updDir/module.prop 2>/dev/null; $clean"
+$out = Dev $cmd
 $tInst.Stop()
 
 $lines = @($out)
@@ -154,12 +166,15 @@ if ($Activate) {
     } else {
         $tAct = [Diagnostics.Stopwatch]::StartNew()
         # 完全替换：删掉 modules 里的旧目录（含 update 标记），把 update 目录整体搬过去
+        # 必须用绝对路径执行 service.sh：脚本里的 MODDIR 兜底是 ${0%/*}，
+        # 传 "sh service.sh" 时 $0 不含斜杠，兜底会算出 "service.sh" 这个假路径，
+        # 打点写不进 run/，动态检测就永远显示"没执行"。Magisk 自己也是传绝对路径。
         $act = "set -e; " +
                "if [ -d $updDir ]; then rm -rf $modDir; mv $updDir $modDir; fi; " +
                "rm -f $modDir/update; " +
-               "cd $modDir; [ -f service.sh ] && (setsid sh service.sh >/dev/null 2>&1 &) ; " +
+               "cd $modDir; if [ -f $modDir/service.sh ]; then (setsid sh $modDir/service.sh >/dev/null 2>&1 &); fi; " +
                "echo ACTIVATED"
-        $ao = & $Adb shell "su -c '$act'" 2>&1
+        $ao = Dev $act
         $tAct.Stop()
         if (($ao | Out-String) -match 'ACTIVATED') {
             $activated = $true
