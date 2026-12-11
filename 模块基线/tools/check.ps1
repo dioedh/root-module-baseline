@@ -227,8 +227,10 @@ if ($prop.ContainsKey('description') -and $prop.ContainsKey('version')) {
             Add-Result 'OK' 'description 未含模块版本号'
         }
     }
-    if ($desc.Length -gt 240) {
-        Add-Result 'WARN' "description 过长（$($desc.Length) 字符），模块卡片约 4-5 行，超出会被截断"
+    if ($desc.Length -gt 120) {
+        Add-Result 'FAIL' "description $($desc.Length) 字符，超过 120 上限，模块管理器里读不全"
+    } else {
+        Add-Result 'OK' "description $($desc.Length) 字符，在 120 以内"
     }
 }
 

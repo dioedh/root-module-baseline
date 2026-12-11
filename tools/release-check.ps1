@@ -110,6 +110,33 @@ if (Test-Path -LiteralPath $readmePath) {
     Add-Result 'WARN' '没有 README.md，发布页没有主页内容'
 }
 
+# ---- 3.5 主页介绍与功能清单对账 ----
+#     只查一个方向：features.md 里登记的功能，README 有没有提到。
+#     反方向（README 提到但清单里没有）误报太多——安装步骤、下载说明都会被误判成"没实现的功能"，
+#     那种情况只能人看，机器不掺和。
+$featPath = Join-Path $Module 'features.md'
+if (-not (Test-Path -LiteralPath $featPath)) {
+    Add-Result 'WARN' '没有 features.md，无法核对主页介绍是否覆盖了全部功能'
+} else {
+    $ftxt = Get-Content -LiteralPath $featPath -Raw -Encoding UTF8
+    $feats = @()
+    foreach ($ln in ($ftxt -split "`n")) {
+        if ($ln -match '^\|\s*([^|]+?)\s*\|\s*(verify|log|lifecycle)\s*\|') { $feats += $Matches[1].Trim() }
+    }
+    if ($feats.Count -eq 0) {
+        Add-Result 'WARN' 'features.md 里没有可核对的功能行'
+    } elseif (-not (Test-Path -LiteralPath $readmePath)) {
+        Add-Result 'WARN' '没有 README.md，无法核对功能介绍'
+    } else {
+        $missing = @($feats | Where-Object { $readmeTxt.IndexOf($_) -lt 0 })
+        if ($missing.Count -gt 0) {
+            Add-Result 'WARN' ('主页没提到这些已登记的功能: ' + ($missing -join '、'))
+        } else {
+            Add-Result 'OK' "主页覆盖了 features.md 的 $($feats.Count) 项功能"
+        }
+    }
+}
+
 # ---- 4. 发布用的包 ----
 # build.ps1 用 module.prop 里 version 的原值拼包名，带 v 的模块产物就是 <id>-v1.2.3.zip。
 # 所以两种形式都要认，否则带 v 的模块会被误判成"没有对应的包"。

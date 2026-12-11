@@ -6,6 +6,9 @@
 
 ## 2026-12-11
 
+- 模块描述硬限 120 字符：zip 线查 `module.prop` 的 `description`（原 240 字符 WARN 收紧为 120 FAIL），apk 线查 `strings.xml` 的 `module_desc`（新增），超过打不出包
+- 发布规范新增"上传前：介绍对齐"步骤，Release 说明 / 卡片描述 / 仓库 README 三处对着 `features.md` 过一遍再传
+- 发布规范 2.1 核对基准换成 `features.md`，`release-check.ps1` 新增反向对账：清单里的功能 README 没提就给警告
 - 新增 `features.md` 功能清单（两条线各一份）：标 `verify`（zip）/ `log`（apk）的功能，必须有同名协议输出，`check.ps1` 对不上判失败；整份缺失只警告，不破存量
 - 四个脚本加 `# suite: 1` 版本标记，套件版本从此可追踪
 - 两个 `verify.ps1` 新增 `-Save`，结果留档到 `dist\verify-<id>-<时间戳>.json`

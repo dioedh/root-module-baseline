@@ -61,7 +61,7 @@
 | 换行符 | 任何 `.sh` 出现 CRLF 直接失败（Windows 最常见的坑） |
 | BOM | `.sh` 带 UTF-8 BOM 直接失败 |
 | updateJson | 存在则警告，确认指向自己的更新源 |
-| description | 出现模块自己的版本号即失败；超过 240 字符警告 |
+| description | 出现模块自己的版本号即失败；超过 120 字符失败（卡片读不全） |
 | 根目录脚本 | `test`/`debug`/`hotload`/`pack` 类脚本进包即失败（`.ps1`/`.py` 为警告） |
 | 散落安装包 | 模块根目录出现 `.zip` 警告，安装包只放 `dist/` |
 | action.sh | 有 `webroot/` 却没 `action.sh` 警告；有则校验首行 shebang |
@@ -78,7 +78,7 @@
 
 **身份与描述**
 
-- `description` 只写功能，不写版本号（版本在 `version` / `versionCode` 里），控制在 4–5 行内。
+- `description` 只写功能，不写版本号（版本在 `version` / `versionCode` 里），**不超过 120 字符**，超了打包失败。
 - 默认不加 WebUI（不放 `webroot/`）；需要页面时再单独加，并同时补 `action.sh`，否则「操作」按钮没有入口。
 
 **代码**

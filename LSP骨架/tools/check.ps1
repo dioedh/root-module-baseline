@@ -167,6 +167,21 @@ if (-not (Test-Path -LiteralPath $featPath)) {
     }
 }
 
+# ---------- 6. 模块描述字数 ----------
+#     模块管理器里显示的是 AndroidManifest 的 android:description，
+#     实际文本在 strings.xml 的 module_desc。超过 120 字符读不全。
+$strPath = Join-Path $Root 'res\values\strings.xml'
+$descTxt = ''
+if (Test-Path -LiteralPath $strPath) {
+    $sx = Get-Content -LiteralPath $strPath -Raw -Encoding UTF8
+    if ($sx -match '<string\s+name="module_desc"\s*>(.*?)</string>') { $descTxt = $Matches[1].Trim() }
+}
+if ($descTxt -eq '') {
+    $warn.Add('strings.xml 里没有 module_desc，模块管理器里没有描述可显示')
+} elseif ($descTxt.Length -gt 120) {
+    $fail.Add("模块描述 $($descTxt.Length) 字符，超过 120 上限，模块管理器里读不全")
+}
+
 # ---------- 输出 ----------
 $RootName = Split-Path $Root -Leaf
 if ($fail.Count -eq 0 -and $warn.Count -eq 0) {

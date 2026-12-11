@@ -127,7 +127,7 @@ LSPosed 没有 shell 生命周期，判断不了"脚本跑没跑"，只能读框
 2. `java\` 下包目录和类名
 3. `META-INF\xposed\java_init.list` —— 必须是入口类的**全名**
 4. `META-INF\xposed\scope.list` —— 目标包名
-5. `res\values\strings.xml` —— 模块名和描述
+5. `res\values\strings.xml` —— 模块名和描述（`module_desc` 硬限 120 字符，超了 `check.ps1` 判失败）
 6. `build.ps1` 顶部的 `PKG` / `ENTRY` / `OUT_NAME`
 
 改包名时，第 1、2、3 处必须同时改，只改一处框架会找不到入口类，且**不会报错**，只是静默不加载。
