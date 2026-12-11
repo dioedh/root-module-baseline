@@ -26,10 +26,17 @@ public class MainHook extends XposedModule {
 
     private static final String TAG = "LSPBaseline";
 
-    /** 框架把模块注入某个进程后调用，每个进程一次。这里只记录，不挂 hook。 */
+    /**
+     * 框架把模块注入某个进程后调用，每个进程一次。这里只记录，不挂 hook。
+     *
+     * 这行日志是 tools/verify.ps1 判断"模块到底有没有被加载"的唯一依据，
+     * 不要删。它落到设备的 /data/adb/lspd/log/modules_*.log，按包名可检索。
+     * 带上框架真实 API 等级，便于和 module.prop 的 targetApiVersion 对账。
+     */
     @Override
     public void onModuleLoaded(ModuleLoadedParam param) {
         log(Log.INFO, TAG, "loaded in " + param.getProcessName()
+                + " api=" + getApiVersion()
                 + " (systemServer=" + param.isSystemServer() + ")");
     }
 
@@ -45,10 +52,17 @@ public class MainHook extends XposedModule {
         //         "com.example.target.MainActivity", "onCreate", android.os.Bundle.class);
     }
 
-    /** 包已就绪、Application 已创建之后调用，需要晚于加载期的操作放这里。 */
+    /**
+     * 包已就绪、Application 已创建之后调用，需要晚于加载期的操作放这里。
+     *
+     * 保留这行日志是为了让 verify.ps1 能区分两种状态：
+     *   只有 "package loaded"          -> 只是注入完成，hook 装配可能中途抛异常
+     *   还有 "package ready"           -> 走完了整个加载链，Application 已创建
+     * 没有晚绑定需求时可以不留，但删了就只能看到"加载过"，看不到"走完了"。
+     */
     @Override
     public void onPackageReady(PackageReadyParam param) {
-        // 骨架留空：没有晚绑定需求就不要重写这个方法。
+        log(Log.INFO, TAG, "package ready: " + param.getPackageName());
     }
 
     /**

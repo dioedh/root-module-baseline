@@ -48,6 +48,9 @@ LSP骨架/
 │   ├─ module.prop            minApiVersion / targetApiVersion / staticScope
 │   └─ scope.list             作用域包名，一行一个
 ├─ build.ps1                  完整构建链
+├─ tools/
+│   ├─ check.ps1              打包前静态检查（manifest / 入口 / API / scope 一致性）
+│   └─ verify.ps1             装机后运行时检测（框架状态 / 入库 / 加载证据）
 ├─ deps/                      api aar 与解出的 classes.jar（不入库，首次构建自动下载）
 └─ dist/                      产物 lsp-baseline.apk（不入库）
 ```
@@ -80,6 +83,35 @@ adb install -r dist\lsp-baseline.apk
 然后在 LSPosed 管理器里启用模块、勾选 `scope.list` 里的包名，重启目标进程。
 
 `scope.list` 默认是 `com.android.settings`，只为了让骨架能立刻验证链路，改模块时换成自己的目标。
+
+---
+
+## 装完怎么验
+
+LSPosed 没有 shell 生命周期，判断不了"脚本跑没跑"，只能读框架自身状态和日志。
+
+```powershell
+.\tools\verify.ps1                  # 自动选唯一在线设备
+.\tools\verify.ps1 -Login           # 额外查作用域内的目标应用是否在跑
+.\tools\verify.ps1 -Json            # 机器可读
+```
+
+五段看下来：
+
+| 段 | 判什么 | 依据 |
+|---|---|---|
+| 框架 | LSPosed 守护进程在不在、API 够不够 | `lspctl --json status` |
+| 安装 | APK 是否真装到设备 | `pm list packages` |
+| 登记 | 框架有没有扫到并记入配置 | 只读 grep `modules_config.db`（库是 WAL 模式，不写不碰） |
+| 执行 | 模块有没有在某个进程里真的跑过 | `/data/adb/lspd/log/modules_*.log` 里按包名检索 |
+| 目标 | 作用域内的应用是否正在运行 | `pidof`（`-Login` 才做） |
+
+**一条容易误判的区分**：日志里没有记录，通常不是模块坏了，而是作用域内的应用从上次开机后就没启动过。LSP 模块只在目标进程创建时被注入，进程不在就一行日志都没有，属正常。`verify.ps1` 遇到这种情况判"提示"而不是"失败"，并提示你打开一次目标应用再看。
+
+骨架里那两行 `log()` 是判断依据，不要删：
+
+- `loaded in <进程> api=<等级>` —— 框架注入成功，同时把真实 API 等级写进日志，可与 `module.prop` 的 `targetApiVersion` 对账
+- `package ready: <包名>` —— 走完整个加载链。只有 `package loaded` 没有 `package ready`，说明注入成功但后续 hook 装配中途抛了异常
 
 ---
 

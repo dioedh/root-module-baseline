@@ -63,8 +63,11 @@ foreach ($e in $entries) {
         $text -match '\bprotected\s+' + [regex]::Escape($simpleName) + '\s*\(') {
         $fail.Add("$rel 的构造器不是 public，框架反射实例化会失败")
     }
-    # lambda 检测：先剔除字符串字面量，避免把日志里的 "-> " 误判成箭头函数
+    # lambda 检测：先剔字符串字面量、再剔注释，两者都可能合法地出现 "->"
+    # 顺序不能反：字符串里可能有 "/*"，注释里可能有引号
     $noStr = $text -replace '"[^"]*"', '""'
+    $noStr = $noStr -replace '(?s)/\*.*?\*/', ''
+    $noStr = $noStr -replace '(?m)//.*$', ''
     if ($noStr -match '->') {
         $warn.Add("$rel 出现 lambda 箭头，android.jar 无 LambdaMetafactory，javac 会编译失败")
     }
