@@ -25,6 +25,22 @@ function Add-Result([string]$level, [string]$msg) {
     }
 }
 
+# git 输出的是 UTF-8 字节。直接 `& git ...` 会由 PowerShell 按当前控制台编码解码，
+# 在 Job、CI 或控制台是 GBK 的宿主里，中文提交信息就会变成乱码。
+# 这里落盘取原始字节再按 UTF-8 读，保证任何调用方式下文案一致。
+function Get-GitUtf8Line {
+    param([string]$Repo, [string[]]$GitArgs)
+    $tmp = [IO.Path]::Combine([IO.Path]::GetTempPath(), [IO.Path]::GetRandomFileName())
+    try {
+        $argList = @('-C', ('"' + $Repo + '"')) + $GitArgs
+        $p = Start-Process -FilePath 'git' -ArgumentList $argList -RedirectStandardOutput $tmp -NoNewWindow -Wait -PassThru
+        if ($p.ExitCode -ne 0) { return $null }
+        return ([IO.File]::ReadAllText($tmp, [Text.Encoding]::UTF8)).Trim()
+    } finally {
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    }
+}
+
 # ---- 1. 身份 ----
 $propPath = Join-Path $Module 'module.prop'
 if (-not (Test-Path -LiteralPath $propPath)) {
@@ -405,13 +421,15 @@ if (Test-Path -LiteralPath $gitCfg) {
 # 统一成 `<模块名>: 说明`，翻历史时能一眼看出改动属于哪个模块。
 # 仓库里多人多模块并行，格式乱了以后查改动成本会很高；只提示，不拦发布。
 try {
-    $msg = (git -C $Module log -1 --pretty=%s 2>$null)
-    if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($msg)) {
+    $msg = Get-GitUtf8Line -Repo $Module -GitArgs @('log', '-1', '--pretty=%s')
+    if (-not [string]::IsNullOrWhiteSpace($msg)) {
         if ($msg -match '^[A-Za-z0-9._-]+[:：]\s*\S') {
             Add-Result 'OK' "提交信息格式: $msg"
         } else {
             Add-Result 'WARN' "提交信息不是 `<模块名>: 说明` 格式: $msg"
         }
+    } else {
+        Add-Result 'WARN' '取不到 git 提交信息（git 返回非零，或该目录不在仓库内）'
     }
 } catch {
     Add-Result 'WARN' "取不到 git 提交信息: $($_.Exception.Message)"
