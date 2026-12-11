@@ -191,10 +191,18 @@ foreach ($line in $mk) {
 }
 
 $stageName = @{ pfd = 'post-fs-data'; svc = 'service'; boot = 'boot-completed' }
+# 只判"模块里确实有这个脚本"的阶段：模块只留 service.sh 是合法形态（骨架也允许按需删），
+# 不能因为它没写 post-fs-data.sh 就报"本次未执行"。
+$stageFile = @{ pfd = 'post-fs-data.sh'; svc = 'service.sh'; boot = 'boot-completed.sh' }
+$stageExists = @{}
+foreach ($k in $stageFile.Keys) {
+    $stageExists[$k] = Test-Path -LiteralPath (Join-Path $Root $stageFile[$k])
+}
 $execParts = @()
 $neverRan = @()
 $halfRan = @()
 foreach ($s in @('pfd', 'svc', 'boot')) {
+    if (-not $stageExists[$s]) { continue }
     $stKey = "$s.start"
     if (-not $mark.ContainsKey($stKey)) { continue }
     $t = $mark[$stKey].T
@@ -204,6 +212,11 @@ foreach ($s in @('pfd', 'svc', 'boot')) {
         $rc = $mark["$s.end"].V
         if ($rc -and $rc -match '\s(\d+)$') { $txt += " (退出码 $($Matches[1]))" }
         $txt += ' ✓'
+    } elseif ($s -eq 'svc') {
+        # service 阶段天生常驻：supervisor 在死循环里不出来，永远不会写 svc.end。
+        # 骨架模板注释写的也是"这是设计如此"，所以不能把缺 end 当异常，
+        # 否则每个常驻模块每次检测都白挂一条警告。跑没跑看 start，活着没活着看进程段。
+        $txt += ' 常驻运行（无结束标记属正常）'
     } else {
         $txt += ' 无结束标记'
         $halfRan += $stageName[$s]
@@ -211,6 +224,7 @@ foreach ($s in @('pfd', 'svc', 'boot')) {
     $execParts += $txt
 }
 foreach ($s in @('pfd', 'svc', 'boot')) {
+    if (-not $stageExists[$s]) { continue }
     # 文件不存在，或时间戳早于本次开机，都算"本次没执行"
     $k = "$s.start"
     $valid = $mark.ContainsKey($k) -and ($mark[$k].T -ge $bootT)
