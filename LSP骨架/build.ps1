@@ -7,9 +7,16 @@
 #   .\build.ps1                 完整重建
 #   .\build.ps1 -Clean          先清 build\
 #   .\build.ps1 -Run            构建后直接安装到手机
+#   .\build.ps1 -Bump           构建前递增版本（versionName 进位、versionCode +1 并写回清单）
+#   .\build.ps1 -NoBump         显式关闭递增（批量脚本里覆盖）
+#
+# 默认不递增：这是骨架母版，每打一次包就改版本号，下次 new-module 建出来的
+# 模块一出生版本就是脏的。要发版时显式 -Bump。
 param(
     [switch]$Clean,
     [switch]$Run,
+    [switch]$Bump,
+    [switch]$NoBump,
     [string]$Toolchain = 'D:\AndroidToolchain',
     [string]$Adb       = 'C:\Users\83845\platform-tools\adb.exe',
     [string]$Device    = '192.168.1.60:5555',
@@ -42,6 +49,40 @@ foreach ($p in @(
     (Join-Path $JDK 'javac.exe'), (Join-Path $JDK 'jar.exe'),
     (Join-Path $JDK 'keytool.exe'), $PLAT)) {
     if (-not (Test-Path -LiteralPath $p)) { throw "缺少构建依赖: $p" }
+}
+
+# 每段一位数字的进位递增：1.9.9 -> 2.0.0，9.9.9 -> 1.0.0.0（前面补段，仍保持一位）
+function Bump-Version([string]$v) {
+    $parts = New-Object System.Collections.Generic.List[int]
+    foreach ($p in ($v -split '\.')) { $parts.Add([int]$p) }
+    for ($i = $parts.Count - 1; $i -ge 0; $i--) {
+        if ($parts[$i] -lt 9) { $parts[$i] = $parts[$i] + 1; return ($parts -join '.') }
+        $parts[$i] = 0
+    }
+    $parts.Insert(0, 1)
+    return ($parts -join '.')
+}
+
+# ---------- 0. 版本递增（可选） ----------
+$maniFile = Join-Path $PSScriptRoot 'AndroidManifest.xml'
+if ($Bump -and -not $NoBump) {
+    $mtxt = Get-Content -LiteralPath $maniFile -Raw -Encoding UTF8
+    if ($mtxt -notmatch 'android:versionName="([^"]+)"') { throw 'AndroidManifest.xml 里没有 versionName，无法递增' }
+    $oldVn = $Matches[1]
+    if ($mtxt -notmatch 'android:versionCode="(\d+)"') { throw 'AndroidManifest.xml 里没有 versionCode，无法递增' }
+    $oldVc = $Matches[1]
+
+    $bare = $oldVn -replace '^v', ''
+    if ($bare -notmatch '^\d+(\.\d+)*$') { throw "versionName 不是点分数字：$oldVn（先手动改成 1.0.0 这种）" }
+    $newBare = Bump-Version $bare
+    $newVc = [int64]$oldVc + 1
+    $newVn = if ($oldVn -match '^v') { "v$newBare" } else { $newBare }
+
+    $mtxt = $mtxt -replace ('android:versionName="' + [regex]::Escape($oldVn) + '"'), "android:versionName=`"$newVn`""
+    $mtxt = $mtxt -replace ('android:versionCode="' + $oldVc + '"'), "android:versionCode=`"$newVc`""
+    # 无 BOM 写回：带 BOM 会让整个文件的字节都变，diff 里看不出真正改了哪两行
+    [IO.File]::WriteAllText($maniFile, $mtxt, (New-Object Text.UTF8Encoding($false)))
+    Write-Output "[版本] $oldVn ($oldVc) -> $newVn ($newVc)"
 }
 
 # ---------- 0. 静态一致性检查 ----------

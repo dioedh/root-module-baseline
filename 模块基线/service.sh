@@ -15,9 +15,22 @@
 
 # ---- 动态检测：进入打点（整段可删，删掉不影响模块运行）----
 # 写在模块自己的数据目录 /data/adb/<id>/run，不写模块目录（升级会整体替换）。
-_ID=${MODID:-${MODDIR##*/}}
-# id 不合法（比如手动 sh 执行时 $0 不带路径）就整段跳过，不在 /data/adb 下建垃圾目录
-case "$_ID" in [a-z]*) ;; *) _ID='' ;; esac
+# 优先用安装期注入的 MODID；没有注入（原生 Magisk 模式）才从 MODDIR 推，
+# 且 MODDIR 必须确实指向 /data/adb/modules/<id>，否则视为取不到。
+_ID=''
+if [ -n "$MODID" ]; then
+  _ID=$MODID
+else
+  case "$MODDIR" in
+    /data/adb/modules/*) _ID=${MODDIR#/data/adb/modules/} ;;
+  esac
+fi
+# 只认合法 id：小写字母开头，只含 a-z0-9._-。手动 `sh 脚本名` 执行时
+# MODDIR 会算出 "service.sh"，从别处执行会算出 "tmp"，不拦就会在
+# /data/adb 下建出清不掉的垃圾目录。
+case "$_ID" in
+  ''|[!a-z]*|*[!a-z0-9._-]*) _ID='' ;;
+esac
 _RUN=/data/adb/$_ID/run
 [ -n "$_ID" ] && mkdir -p "$_RUN" 2>/dev/null
 [ -n "$_ID" ] && echo "$(date +%s)" > "$_RUN/svc.start" 2>/dev/null
@@ -29,6 +42,8 @@ _RUN=/data/adb/$_ID/run
 # 常驻型模块（末尾 exec 守护进程、或写成死循环）不会执行到这里，
 # 这是设计如此：verify 只把 svc.start 当"启动过"的证据，
 # 有没有真在跑靠进程和功能探针判断，不靠这个 end。
+# $? 是上面最后一条命令的退出码。默认模板里上面没有业务命令，
+# 记到的其实是打点自身的结果；把逻辑写进来之后它才代表你的退出码。
 _rc=$?
 [ -n "$_ID" ] && echo "$(date +%s) $_rc" > "$_RUN/svc.end" 2>/dev/null
 # ---- 打点结束 ----

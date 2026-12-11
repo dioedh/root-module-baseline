@@ -20,9 +20,22 @@
 # 打点写在模块自己的数据目录 /data/adb/<id>/run，不写模块目录：
 # 模块目录升级时整体替换，写里面会丢；那里只放代码。
 # 两次 echo 是纯重定向，微秒级，不占这个阶段的 10 秒预算。
-_ID=${MODID:-${MODDIR##*/}}
-# id 不合法（比如手动 sh 执行时 $0 不带路径）就整段跳过，不在 /data/adb 下建垃圾目录
-case "$_ID" in [a-z]*) ;; *) _ID='' ;; esac
+# 优先用安装期注入的 MODID；没有注入（原生 Magisk 模式）才从 MODDIR 推，
+# 且 MODDIR 必须确实指向 /data/adb/modules/<id>，否则视为取不到。
+_ID=''
+if [ -n "$MODID" ]; then
+  _ID=$MODID
+else
+  case "$MODDIR" in
+    /data/adb/modules/*) _ID=${MODDIR#/data/adb/modules/} ;;
+  esac
+fi
+# 只认合法 id：小写字母开头，只含 a-z0-9._-。手动 `sh 脚本名` 执行时
+# MODDIR 会算出 "post-fs-data.sh"，从别处执行会算出 "tmp"，不拦就会在
+# /data/adb 下建出清不掉的垃圾目录。
+case "$_ID" in
+  ''|[!a-z]*|*[!a-z0-9._-]*) _ID='' ;;
+esac
 _RUN=/data/adb/$_ID/run
 [ -n "$_ID" ] && mkdir -p "$_RUN" 2>/dev/null
 [ -n "$_ID" ] && echo "$(date +%s)" > "$_RUN/pfd.start" 2>/dev/null
@@ -33,6 +46,8 @@ _RUN=/data/adb/$_ID/run
 # ---- 动态检测：退出打点（整段可删）----
 # 如果上面用了 exec（进程替换），这行不会执行，verify 会报"未正常结束"，属预期。
 # 想让 exec 也被正确识别，把 exec 换成 命令 & 即可。
+# $? 是上面最后一条命令的退出码。默认模板里上面没有业务命令，
+# 记到的其实是打点自身的结果；把逻辑写进来之后它才代表你的退出码。
 _rc=$?
 [ -n "$_ID" ] && echo "$(date +%s) $_rc" > "$_RUN/pfd.end" 2>/dev/null
 # ---- 打点结束 ----

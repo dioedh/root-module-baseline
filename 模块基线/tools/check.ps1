@@ -1,10 +1,17 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 3
+# suite: 4
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
 if ([string]::IsNullOrWhiteSpace($Root)) {
     $Root = Split-Path -Parent $PSScriptRoot
+}
+# 传进来的目录可能不存在（拼错路径、模块已被移走）。先判存在再 Resolve-Path，
+# 否则抛出的是 Resolve-Path 的原始异常，看不出"其实是目录不存在"。
+if (-not (Test-Path -LiteralPath $Root -PathType Container)) {
+    Write-Output "[FAIL] 模块目录不存在: $Root"
+    Write-Output '--- 检查结束: 1 项失败, 0 项警告 ---'
+    exit 1
 }
 # 统一成绝对路径：下面 id 唯一性检查要拿 FullName 与 $Root 比较，
 # 传相对路径时永远不相等，会把自己的 module.prop 当成"别的模块"重复计数。
@@ -236,7 +243,9 @@ if ($sec8 -eq 0) { Add-Result 'OK' '模块根目录无测试/调试/热更脚本
 if ($prop.ContainsKey('description') -and $prop.ContainsKey('version')) {
     $desc = $prop['description']
     $verVal = $prop['version'] -replace '^v', ''
-    if (-not [string]::IsNullOrWhiteSpace($verVal)) {
+    # 只有多段版本号（1.0.0）才做比对。单段版本（v3）在描述里和普通数字
+    # 分不开，"支持 3 个功能"会被判成写了版本号，误报比漏报更伤人。
+    if ($verVal -match '\.') {
         $verPattern = '(?<![\d.])' + [regex]::Escape($verVal) + '(?![\d.])'
         if ($desc -match $verPattern) {
             Add-Result 'FAIL' "description 里重复了模块自己的版本号 $verVal，只写功能: $desc"
@@ -439,7 +448,9 @@ foreach ($f in $scanSh) {
     $ln = 0
     foreach ($line in (Get-Content -LiteralPath $f.FullName -Encoding UTF8)) {
         $ln++
-        $code = ($line -split '#', 2)[0]
+        # 只剔除整行注释、以及"空白 + #"起的行尾注释。不能按 # 一刀切：
+        # 字符串里的 # 会被当成注释起点，echo "#x" >> /sdcard/a 这种就漏检了。
+        $code = $line -replace '^\s*#.*$', '' -replace '\s+#.*$', ''
         if ([string]::IsNullOrWhiteSpace($code)) { continue }
         foreach ($r in $rules) {
             if ($code -match $r.Pat) { $placeFail += ("{0}:{1} {2}" -f $f.Name, $ln, $r.Desc) }

@@ -4,12 +4,15 @@
 # 它们不随模块目录删除，这里按 id 精确回收，避免卸载后仍被开机拉起。
 # 下面按模块目录名取 id，取不到就跳过。
 # ---------------------------------------------------------------------------
+# Magisk 正常卸载会带 MODPATH；原生模式或异常环境里它为空，退回脚本所在目录。
+# 不兜底的话 _modid 取空，整段删除被跳过，卸载后 /data/adb/<id>/ 会留一堆残留。
+: "${MODPATH:=${0%/*}}"
 _modid=${MODPATH##*/}
 
-# 保留名护栏：_modid 取空或取到系统目录名时一律跳过，
-# 避免 rm -rf /data/adb/ 这种灾难。
+# 保留名护栏：取空、取到 . / .. 、带路径分隔符，或取到系统目录名时一律跳过，
+# 避免 rm -rf /data/adb/ 或 rm -rf /data 这种灾难。
 case "$_modid" in
-    ""|modules|modules_update|service.d|lspd|adb|mh|bin|magisk) _modid='' ;;
+    ""|.|..|*/*|modules|modules_update|service.d|lspd|adb|mh|bin|magisk) _modid='' ;;
 esac
 
 [ -n "$_modid" ] && rm -f "/data/adb/service.d/$_modid-boot-completed.sh" "/data/adb/service.d/$_modid-uninstall.sh" 2>/dev/null

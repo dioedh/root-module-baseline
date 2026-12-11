@@ -19,10 +19,13 @@
 # 下面这条是骨架自带的保底自检，可以保留，也可以删掉换成你自己的。
 # ---------------------------------------------------------------------------
 
+_rc=0
 if [ -r "$MODDIR/module.prop" ]; then
     echo "模块文件|OK|$MODID 的 module.prop 可读"
 else
     echo "模块文件|FAIL|$MODDIR/module.prop 不可读"
+    _rc=1
 fi
 
-exit 0
+# 退出码必须跟着结果走：有 FAIL 就非 0，否则协议里"非 0 = 有 FAIL"这一半是假的。
+exit $_rc

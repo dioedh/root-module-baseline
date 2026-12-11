@@ -1,5 +1,5 @@
 ﻿# LSP骨架 静态一致性检查
-# suite: 1
+# suite: 2
 #   只查"改包名漏改一处导致框架静默不加载"这类问题，不编译。
 #   构建时自动跑，也可以单独跑：.\tools\check.ps1
 param([string]$Root = (Split-Path $PSScriptRoot -Parent))
@@ -192,6 +192,31 @@ if ($descTxt -eq '') {
                 $fail.Add("模块描述里出现了版本号 $vn，卡片介绍只写功能")
             }
         }
+    }
+}
+
+# ---------- 6.5 版本号格式 ----------
+#     规范：versionName 每段只用一位数字，超 9 向高位进 1（1.9.9 -> 2.0.0）。
+#     写成 1.10.0 会让人误判大小关系，版本比较逻辑也容易按字符串比错。
+$maniVer = Join-Path $Root 'AndroidManifest.xml'
+if (Test-Path -LiteralPath $maniVer) {
+    $mv = Get-Content -LiteralPath $maniVer -Raw -Encoding UTF8
+    if ($mv -match 'android:versionName="([^"]+)"') {
+        $vnRaw = $Matches[1]
+        $vn = ($vnRaw -replace '^v', '').Trim()
+        if ($vn -match '(^|\.)\d{2,}(\.|$)') {
+            $fail.Add("versionName 有段超过一位数字: $vnRaw（每段只用一位，超 9 进 1）")
+        }
+    } else {
+        $warn.Add('AndroidManifest.xml 没有 versionName，模块管理器里显示不出版本')
+    }
+    if ($mv -match 'android:versionCode="([^"]+)"') {
+        $vc = $Matches[1].Trim()
+        if ($vc -notmatch '^[1-9]\d*$') {
+            $fail.Add("versionCode 必须是从 1 起的整数: $vc")
+        }
+    } else {
+        $fail.Add('AndroidManifest.xml 没有 versionCode，无法判断版本新旧')
     }
 }
 

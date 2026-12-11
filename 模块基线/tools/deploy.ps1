@@ -6,6 +6,7 @@
 #   .\deploy.ps1 -Zip <路径>   指定包
 #   .\deploy.ps1 -NoClean      保留手机上的临时 zip
 #   .\deploy.ps1 -Adb <路径>   指定 adb.exe
+#   .\deploy.ps1 -Device <序列号>  指定设备（默认自动选唯一在线设备）
 #
 # 为什么坚持走官方安装器：
 #   customize.sh 里有 REPLACE 处理、set_perm_recursive 权限、API/架构校验、
@@ -24,7 +25,8 @@ param(
     [string]$Zip = '',
     [switch]$Activate,
     [switch]$NoClean,
-    [string]$Adb = ''
+    [string]$Adb = '',
+    [string]$Device = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -49,6 +51,23 @@ if ([string]::IsNullOrWhiteSpace($Adb)) {
 }
 if (-not $Adb -or -not (Test-Path -LiteralPath $Adb)) { throw '找不到 adb.exe，用 -Adb 指定路径' }
 
+# ---- 1b. 选设备 ----
+# 机器上常常同时挂着手机和模拟器，不带 -s 的 adb 会直接 "more than one device"，
+# 脚本连第一步都过不去。这里统一解析一次，后面所有 adb 调用都带 -s。
+$online = @(& $Adb devices 2>&1 | ForEach-Object { if ("$_" -match '^(\S+)\s+device\s*$') { $Matches[1] } })
+if ([string]::IsNullOrWhiteSpace($Device)) {
+    if ($online.Count -eq 1) {
+        $Device = $online[0]
+    } elseif ($online.Count -eq 0) {
+        throw '没有在线设备：先 adb connect 或插上数据线'
+    } else {
+        throw ("有 $($online.Count) 台在线设备，用 -Device 指定一台：`n" + ($online -join "`n"))
+    }
+} elseif ($online -notcontains $Device) {
+    throw "设备 $Device 不在线。当前在线：`n$($online -join "`n")"
+}
+Step "设备 $Device"
+
 # 设备命令统一走 base64：把整段 sh 原样交给设备执行。
 # 不能再用 "su -c '...'" 拼字符串 —— 命令里带 > /dev/null 2>&1 & 时，
 # 会被 PowerShell、adb、sh 中的某一层吃掉，表现是"打印了 ACTIVATED 但脚本根本没跑"，
@@ -57,7 +76,7 @@ if (-not $Adb -or -not (Test-Path -LiteralPath $Adb)) { throw '找不到 adb.exe
 function Dev([string]$cmd) {
     $c = $cmd -replace "`r`n", "`n" -replace "`r", "`n"
     $b = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($c))
-    $o = & $Adb shell "echo $b | base64 -d | su -c sh" 2>&1
+    $o = & $Adb -s $Device shell "echo $b | base64 -d | su -c sh" 2>&1
     return @($o | ForEach-Object { "$_" })
 }
 
@@ -98,7 +117,7 @@ foreach ($l in ($propText -split "`n")) {
 }
 $id = $prop['id']; $ver = $prop['version']; $code = $prop['versionCode']
 if (-not $id) { throw 'module.prop 里没有 id' }
-if ($id -notmatch '^[A-Za-z][A-Za-z0-9_.-]*$') { throw "module.prop 的 id 不合法：$id" }
+if ($id -cnotmatch '^[a-z][a-z0-9._-]*$') { throw "module.prop 的 id 不合法：$id（小写字母开头，只允许 a-z 0-9 . _ -）" }
 
 Write-Output "[目标] $id  $ver (versionCode $code)"
 Write-Output "[包]   $(Split-Path $Zip -Leaf)  $zipSize KB"
@@ -110,7 +129,7 @@ $remote = "/data/local/tmp/$id.install.zip"
 
 # ---- 4. 推送 ----
 $tPush = [Diagnostics.Stopwatch]::StartNew()
-& $Adb push $Zip $remote 2>&1 | Out-Null
+& $Adb -s $Device push $Zip $remote 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) {
     $devs = (& $Adb devices 2>&1) -join "`n"
     throw "adb push 失败（多设备请先只连一台）。当前设备：`n$devs"

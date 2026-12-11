@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 装机后运行时检测
-# suite: 3
+# suite: 4
 #
 # 用法:
 #   .\tools\verify.ps1                      # 读 module.prop 的 id，自动选唯一在线设备
@@ -53,7 +53,9 @@ foreach ($l in (Get-Content -LiteralPath $propPath -Encoding UTF8)) {
 }
 if ([string]::IsNullOrWhiteSpace($Id)) { $Id = $prop['id'] }
 if ([string]::IsNullOrWhiteSpace($Id)) { throw 'module.prop 里没有 id，用 -Id 指定' }
-if ($Id -notmatch '^[A-Za-z][A-Za-z0-9_.-]*$') { throw "id 不合法: $Id" }
+# 与 check.ps1 同口径：小写字母开头，只允许 a-z 0-9 . _ -。
+# check 已经卡掉的 id，这里不该再放行，否则打包前被拒、检测时又认。
+if ($Id -cnotmatch '^[a-z][a-z0-9._-]*$') { throw "id 不合法: $Id（小写字母开头，只允许 a-z 0-9 . _ -）" }
 $localVer = $prop['version']
 $localCode = $prop['versionCode']
 
@@ -90,6 +92,11 @@ function Dev([string]$cmd) {
     $o = & $Adb -s $Device shell "echo $b | base64 -d | su -c sh" 2>&1
     return @($o | ForEach-Object { "$_" })
 }
+
+# 下面所有命令都走 su -c。su 不可用时输出只是一行错误文本，会被后面的检查
+# 读成"取不到值"，错误信息指错方向，所以先单独确认一次。
+$uid = ((Dev 'id -u') -join '').Trim()
+if ($uid -ne '0') { throw "设备上 su 不可用（id -u 返回 '$uid'），运行时检测需要 root" }
 
 $modDir = "/data/adb/modules/$Id"
 $updDir = "/data/adb/modules_update/$Id"

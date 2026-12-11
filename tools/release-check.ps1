@@ -83,13 +83,17 @@ if (Test-Path -LiteralPath $ujPath) {
 $readmePath = Join-Path $Module 'README.md'
 if (Test-Path -LiteralPath $readmePath) {
     $readmeTxt = Get-Content -LiteralPath $readmePath -Raw -Encoding UTF8
-    $verPattern = '(?<![\d.])' + [regex]::Escape($bareVer) + '(?![\d.])'
-    if ($readmeTxt -match $verPattern) {
-        $lineNo = 0; $i = 0
-        foreach ($line in ($readmeTxt -split "`n")) { $i++; if ($line -match $verPattern) { $lineNo = $i; break } }
-        Add-Result 'FAIL' "README 出现版本号 $bareVer（第 $lineNo 行），主页只写功能不写版本"
-    } else {
-        Add-Result 'OK' 'README 未含版本号'
+    # 单段版本（v3）在正文里和普通数字分不开，"支持 3 个入口"会被判成写了版本号，
+    # 所以只有多段版本才比对。
+    if ($bareVer -match '\.') {
+        $verPattern = '(?<![\d.])' + [regex]::Escape($bareVer) + '(?![\d.])'
+        if ($readmeTxt -match $verPattern) {
+            $lineNo = 0; $i = 0
+            foreach ($line in ($readmeTxt -split "`n")) { $i++; if ($line -match $verPattern) { $lineNo = $i; break } }
+            Add-Result 'FAIL' "README 出现版本号 $bareVer（第 $lineNo 行），主页只写功能不写版本"
+        } else {
+            Add-Result 'OK' 'README 未含版本号'
+        }
     }
 
     # 首屏 = 第一个二级标题之前的正文。模块管理器卡片只显示开头几行，
@@ -233,7 +237,9 @@ if ($targetZip) {
             $_ -match '(?i)^snap/' -or
             $_ -match '(?i)\.(pem|key|p12|pfx)$' -or
             $_ -match '(?i)(^|/)id_rsa' -or
-            $_ -match '(?i)(credential|token|secret)' -or
+            # 只认"整个文件名就是凭证"的形态（credentials.json / token.txt）。
+            # 早先按子串匹配 credential|token|secret，tokenizer.sh 这种正常文件会被判 FAIL。
+            $_ -match '(?i)(^|/)(credentials?|tokens?|secrets?)\.(json|ya?ml|txt|conf|ini|properties)$' -or
             $_ -match '(?i)(^|/)(config\.local|\.env)'
         })
         if ($sensitive.Count -gt 0) {
@@ -319,7 +325,8 @@ if ($targetZip) {
         #    这是最贵的一类错：包能装、检查全绿，但模块跑不起来——因为 bin\ 或 system\ 整个目录
         #    在打包时被排掉了，体积还小得"看起来正常"。判断依据用模块自己的 build.ps1 排除表：
         #    它声明排除的不算问题，它没声明却又不在包里的，说明打包漏了。
-        $declared = @('dist', 'tools', '.git', 'src')
+        # run/ 是骨架约定的运行期打点目录，本来就不入包
+        $declared = @('dist', 'tools', '.git', 'src', 'run')
         $buildScript = Join-Path $Module 'build.ps1'
         if (Test-Path -LiteralPath $buildScript) {
             $bt = Get-Content -LiteralPath $buildScript -Raw -Encoding UTF8

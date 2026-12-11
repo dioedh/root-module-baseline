@@ -1,5 +1,5 @@
 ﻿# LSP 骨架 · 装机后运行时检测
-# suite: 1
+# suite: 2
 #
 # 用法:
 #   .\tools\verify.ps1                      # 读 AndroidManifest 的 package，自动选唯一在线设备
@@ -126,8 +126,12 @@ if (-not $hasCtl) {
     Add-Row 'FAIL' '框架' "设备上没有 $lspctl：LSPosed 未安装，或安装路径不是 zygisk_lsposed"
 } else {
     $js = ((Dev "$lspctl --json status") -join "`n").Trim()
+    # parsed 标记解析是否成功。解析失败时 catch 已经报过一条，后面的分支不能再报
+    # 一次"报告异常"，否则同一个根因会出现两条 FAIL。
+    $parsed = $false
     try {
         $st = $js | ConvertFrom-Json
+        $parsed = $true
         if ($st.ok) {
             $daemon = [bool]$st.data.daemonRunning
             if ($st.data.apiVersion) { $apiVersion = [int]$st.data.apiVersion }
@@ -137,14 +141,16 @@ if (-not $hasCtl) {
     } catch {
         Add-Row 'FAIL' '框架' "lspctl 输出无法解析：$js"
     }
-    if (-not $st -or -not $st.ok) {
-        Add-Row 'FAIL' '框架' "lspctl 报告异常：$js"
-    } elseif (-not $daemon) {
-        Add-Row 'FAIL' '框架' "LSPosed 守护进程未运行，所有模块都不会生效（重启或重装框架）"
-    } elseif ($targetApi -gt 0 -and $apiVersion -lt $targetApi) {
-        Add-Row 'FAIL' '框架' "框架 API $apiVersion 低于模块要求的 $targetApi，模块不会加载（升级 LSPosed）"
-    } else {
-        Add-Row 'PASS' '框架' ("运行中 · API $apiVersion（模块要求 $targetApi）· 已装 $modsInstalled 个模块")
+    if ($parsed) {
+        if (-not $st.ok) {
+            Add-Row 'FAIL' '框架' "lspctl 报告异常：$js"
+        } elseif (-not $daemon) {
+            Add-Row 'FAIL' '框架' "LSPosed 守护进程未运行，所有模块都不会生效（重启或重装框架）"
+        } elseif ($targetApi -gt 0 -and $apiVersion -lt $targetApi) {
+            Add-Row 'FAIL' '框架' "框架 API $apiVersion 低于模块要求的 $targetApi，模块不会加载（升级 LSPosed）"
+        } else {
+            Add-Row 'PASS' '框架' ("运行中 · API $apiVersion（模块要求 $targetApi）· 已装 $modsInstalled 个模块")
+        }
     }
 }
 

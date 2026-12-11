@@ -18,9 +18,22 @@
 
 # ---- 动态检测：进入打点（整段可删，删掉不影响模块运行）----
 # 写在模块自己的数据目录 /data/adb/<id>/run，不写模块目录（升级会整体替换）。
-_ID=${MODID:-${MODDIR##*/}}
-# id 不合法（比如手动 sh 执行时 $0 不带路径）就整段跳过，不在 /data/adb 下建垃圾目录
-case "$_ID" in [a-z]*) ;; *) _ID='' ;; esac
+# 优先用安装期注入的 MODID；没有注入（原生 Magisk 模式）才从 MODDIR 推，
+# 且 MODDIR 必须确实指向 /data/adb/modules/<id>，否则视为取不到。
+# 注意 Magisk 分支下本脚本会被 MMT 转到 /data/adb/service.d/，那时 MODDIR
+# 指向 service.d，只能靠 MODID 认身份——所以 MODID 那条分支才是主路径。
+_ID=''
+if [ -n "$MODID" ]; then
+  _ID=$MODID
+else
+  case "$MODDIR" in
+    /data/adb/modules/*) _ID=${MODDIR#/data/adb/modules/} ;;
+  esac
+fi
+# 只认合法 id：小写字母开头，只含 a-z0-9._-。取不到或不合规就整段跳过。
+case "$_ID" in
+  ''|[!a-z]*|*[!a-z0-9._-]*) _ID='' ;;
+esac
 _RUN=/data/adb/$_ID/run
 [ -n "$_ID" ] && mkdir -p "$_RUN" 2>/dev/null
 [ -n "$_ID" ] && echo "$(date +%s)" > "$_RUN/boot.start" 2>/dev/null
@@ -29,6 +42,8 @@ _RUN=/data/adb/$_ID/run
 # 你的逻辑写在下面。默认什么都不做。
 
 # ---- 动态检测：退出打点（整段可删）----
+# $? 是上面最后一条命令的退出码。默认模板里上面没有业务命令，
+# 记到的其实是打点自身的结果；把逻辑写进来之后它才代表你的退出码。
 _rc=$?
 [ -n "$_ID" ] && echo "$(date +%s) $_rc" > "$_RUN/boot.end" 2>/dev/null
 # ---- 打点结束 ----
