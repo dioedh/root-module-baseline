@@ -64,6 +64,7 @@
 | 根目录脚本 | `test`/`debug`/`hotload`/`pack` 类脚本进包即失败（`.ps1`/`.py` 为警告） |
 | 散落安装包 | 模块根目录出现 `.zip` 警告，安装包只放 `dist/` |
 | action.sh | 有 `webroot/` 却没 `action.sh` 警告；有则校验首行 shebang |
+| verify.sh | 缺文件、或一条符合 `名称\|OK\|说明` 格式的行都没有即失败；仍是骨架模板只给警告 |
 
 ## 约定
 

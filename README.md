@@ -79,7 +79,7 @@ git clone https://github.com/dioedh/root-module-baseline.git "D:\工作流目录
 | 步骤 | 命令 | 说明 |
 |---|---|---|
 | 1. 建模块 | `.\new-module.ps1 -Id mymod -Name "我的模块" ...` | 查重、复制骨架、改清单、跑自检 |
-| 2. 写业务 | 改 `customize.sh`、业务 `.sh`、`system\`、`verify.sh` | 生命周期脚本按需删；`verify.sh` 必须改成你自己的检查，否则打不出包 |
+| 2. 写业务 | 改 `customize.sh`、业务 `.sh`、`system\`、`verify.sh` | 生命周期脚本按需删；`verify.sh` 必须改成你自己的检查——留模板照样能打包，但 `check.ps1` 会一直挂警告，那等于拿示例当验收，发布前必须消失 |
 | 3. 检查 | `.\tools\check.ps1` | 打包时也会自动跑，不通过不出包 |
 | 4. 装机 | `.\tools\deploy.ps1 -Activate` | 走 Magisk 官方安装器，约 1 秒 |
 | 5. 验证 | `.\tools\verify.ps1` | 动态检测：到底跑了没、卡在哪一步、功能可用否 |
@@ -235,11 +235,17 @@ cd D:\工作流目录\模块开发基线
 
 ## 骨架升级
 
-骨架改动只改 `模块基线\`，已建好的模块**不会自动同步**。这是故意的：共享一份 `check.ps1` 看着省事，但那份一旦改坏，所有模块会同时打不出包。
+骨架改动只改骨架目录本身（`模块基线\`、`LSP骨架\`），已建好的模块**不会自动同步**。这是故意的：共享一份 `check.ps1` 看着省事，但那份一旦改坏，所有模块会同时打不出包。
 
-需要同步时手动拷这两个过去，业务脚本不动：
+需要同步时手动拷过去，业务脚本不动。改的是哪个文件就拷哪个，别整目录覆盖：
 
 ```powershell
+# 检查与打包
 Copy-Item .\模块基线\tools\check.ps1 .\modules\<模块名>\tools\check.ps1
 Copy-Item .\模块基线\build.ps1       .\modules\<模块名>\build.ps1
+# 安装期脚本：改过 service.d 清理或安装流程时，这两个必须跟
+Copy-Item .\模块基线\customize.sh    .\modules\<模块名>\customize.sh
+Copy-Item .\模块基线\uninstall.sh    .\modules\<模块名>\uninstall.sh
 ```
+
+哪次改了什么、要不要跟，看 `CHANGELOG.md`。
