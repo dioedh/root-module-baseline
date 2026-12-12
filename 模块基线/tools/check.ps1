@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 7
+# suite: 8
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -286,12 +286,82 @@ if ($hasWebroot -and -not $hasAction) {
     }
 }
 
-# 12) 生命周期脚本不许自己声明 MODPATH / MODDIR / MODID
-#    MMT 在安装与运行阶段会把这三个变量注入脚本环境。自己再赋值分两种：
-#      - 写成 `${0%/*}` 这类从脚本路径推导的：结果通常与注入值相同，能跑，但没必要，只提示；
-#      - 写成 /data/adb/modules/xxx 这类硬编码绝对路径：模块一旦被改名或装到别处就指向空目录，
-#        删文件、写配置全落空，而且不报错，这种直接判失败。
-# 12) 生命周期脚本里的 MODPATH / MODDIR / MODID
+# 12) 页面体检：webroot/ 里那张页面是给手机浏览器看的，不是桌面网页
+#     触摸、视口、安全区、字体膨胀这几件事在桌面浏览器上都看不出来，所以逐条扫源码。
+#     判 FAIL 的是「上机必然出问题」的写法；判 WARN 的是「多半出问题、但有正当例外」的写法。
+if ($hasWebroot) {
+    $pages = @(Get-ChildItem -LiteralPath (Join-Path $Root 'webroot') -Recurse -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Extension -eq '.html' -or $_.Extension -eq '.htm' })
+    if ($pages.Count -eq 0) {
+        Add-Result 'FAIL' 'webroot/ 里没有 .html 页面，action.sh 点开是空白'
+    }
+    foreach ($pg in $pages) {
+        $pn = $pg.Name
+        $rawHtml = [IO.File]::ReadAllText($pg.FullName, [Text.Encoding]::UTF8)
+        $f0 = $script:fail
+        # 注释里的示例文字不算数：模板会写「别用 transition: all」这类说明，
+        # 直接扫原文会把说明本身判成违规。先去掉 HTML 与 CSS 注释再匹配。
+        $h = [regex]::Replace($rawHtml, '<!--.*?-->', ' ', 'Singleline')
+        $h = [regex]::Replace($h, '/\*.*?\*/', ' ', 'Singleline')
+        $w0 = $script:warn
+
+        # 禁缩放是无障碍缺陷。正解不是放开缩放，而是把输入框字号调到 16px。
+        if ($h -match 'user-scalable\s*=\s*["'']?\s*(no|0)|maximum-scale\s*=\s*["'']?\s*1(?:\.0+)?') {
+            Add-Result 'FAIL' "$pn 禁用了缩放（user-scalable=no / maximum-scale=1）：无障碍缺陷，正解是把输入框字号调到 16px"
+        }
+        # transition: all 会把宽高、位移一并动起来，低端机必掉帧。
+        if ($h -match 'transition(?:-property)?\s*:\s*[^;]*\ball\b') {
+            Add-Result 'FAIL' "$pn 用了 transition: all：宽高和位移会一起动，逐条写清属性"
+        }
+        # ease-in 起步慢，正好卡在用户盯着看的那一刻（ease-in-out 不在禁止范围）。
+        if ($h -match '\bease-in\b(?!\s*-\s*out)') {
+            Add-Result 'FAIL' "$pn 用了 ease-in：起步慢，进出场统一换 ease-out"
+        }
+        # 从无到有在现实里不存在，起手给 0.95-0.97 配淡入。
+        if ($h -match 'scale\(\s*0(?:\.0+)?\s*\)') {
+            Add-Result 'FAIL' "$pn 用了 scale(0)：改成 scale(0.95-0.97) 配透明度并入"
+        }
+        # 页面必须离线自包含，引外部资源等于断网白屏。
+        $ext = @()
+        $ext += [regex]::Matches($h, '<(?:script|img|link|iframe|source|video|audio)\b[^>]*?(?:src|href)\s*=\s*["''](https?://[^"'']+)')
+        $ext += [regex]::Matches($h, 'url\(\s*["'']?(https?://[^)\s"'']+)')
+        $ext += [regex]::Matches($h, '@import\s+(?:url\()?\s*["'']?(https?://[^);\s"'']+)')
+        $bad = @($ext | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -notmatch '^https?://(127\.0\.0\.1|localhost)(:\d+)?(/|$)' } | Select-Object -Unique)
+        if ($bad.Count -gt 0) {
+            Add-Result 'FAIL' ("$pn 引了外部资源：{0}；模块可能没网，断网就是白屏" -f (($bad | Select-Object -First 2) -join ' / '))
+        }
+
+        # 下面是「多半出问题」的一档。
+        if ($h -notmatch 'viewport-fit\s*=\s*cover') {
+            Add-Result 'WARN' "$pn 的 viewport 没写 viewport-fit=cover：env(safe-area-inset-*) 全是 0，内容会被刘海和手势条切掉"
+        }
+        if ($h -match '\b100vh\b') {
+            Add-Result 'WARN' "$pn 用了 100vh：那是最大视口，底部按钮会被地址栏顶到屏幕外，改 100dvh"
+        }
+        if (($h -match ':hover') -and ($h -notmatch '@media[^{]*hover\s*:\s*hover')) {
+            Add-Result 'WARN' "$pn 有 :hover 但没有 @media (hover: hover) and (pointer: fine) 包裹：触摸屏点完状态会粘住"
+        }
+        if ($h -match 'backdrop-filter') {
+            Add-Result 'WARN' "$pn 用了 backdrop-filter：手机 WebView 上掉帧，与稳快准冲突"
+        }
+        if ($h -notmatch '-webkit-tap-highlight-color') {
+            Add-Result 'WARN' "$pn 没设 -webkit-tap-highlight-color：点一下会闪灰块"
+        }
+        if ($script:fail -eq $f0 -and $script:warn -eq $w0) {
+            Add-Result 'OK' "$pn 页面体检通过：手机基线齐全，未发现反模式"
+        }
+    }
+    # file:// 在 Android 7+ 跨应用被拦，浏览器也基本不认，点下去多数机器没反应。
+    $actPath = Join-Path $Root 'action.sh'
+    if (Test-Path -LiteralPath $actPath) {
+        $act = [IO.File]::ReadAllText($actPath, [Text.Encoding]::UTF8)
+        if (($act -match 'am\s+start[^\r\n]*file://') -and ($act -notmatch '127\.0\.0\.1|localhost')) {
+            Add-Result 'WARN' 'action.sh 用 file:// 打开页面：Android 7 起跨应用被拦、浏览器也基本不认，改用 busybox httpd 走 127.0.0.1'
+        }
+    }
+}
+
+# 13) 生命周期脚本里的 MODPATH / MODDIR / MODID
 #    分三种写法，三种待遇不一样：
 #      - 硬编码绝对路径（/data/adb/modules/xxx）：模块改名或换位置后必然指错目录，
 #        删文件、写配置全落空且不报错，直接判 FAIL。
@@ -332,7 +402,7 @@ if ($sec12 -eq 0) {
     }
 }
 
-# 13) post-fs-data 阶段不许阻塞
+# 14) post-fs-data 阶段不许阻塞
 #    这个阶段 Magisk 要等脚本返回才继续后面的挂载，超过约 10 秒会明显拖慢开机，
 #    严重时被判为启动超时。sleep 是最常见的写法，先拦这一种。
 $pfd = Join-Path $Root 'post-fs-data.sh'
@@ -350,7 +420,7 @@ if (Test-Path -LiteralPath $pfd) {
     }
 }
 
-# 14) 动态检测打点是否完整
+# 15) 动态检测打点是否完整
 #    tools/verify.ps1 靠 run/<stage>.start / .end 判断"这一段跑没跑、卡在哪一步"。
 #    生命周期脚本里没有打点，装上去只能报"未见执行记录"，测不出模块的运行效果。
 #    判 WARN 不判 FAIL：删掉打点模块照样能跑，只是失去动态检测能力。
@@ -372,7 +442,7 @@ if ($noMark.Count -gt 0) {
     Add-Result 'OK' '生命周期打点完整，可用 tools/verify.ps1 做运行时检测'
 }
 
-# 15) 效果验收脚本 verify.sh
+# 16) 效果验收脚本 verify.sh
 #    骨架只校验协议，不校验内容：文件必须在，且至少有一条「名称|OK|说明」格式的输出。
 #    没有它，装上去只能证明"模块跑起来了"，证明不了"功能可用"。
 #    注释行不算，避免交个只带说明的空壳也能过。
@@ -392,7 +462,7 @@ if (-not (Test-Path -LiteralPath $probePath)) {
     }
 }
 
-# 16) 功能清单与验收项的对应
+# 17) 功能清单与验收项的对应
 #     features.md 里标记为 verify 的功能，必须在 verify.sh 里有同名检查项。
 #     这一项防的是"沉默通过"：模块加了新功能但没人加检查，套件不会报错，
 #     结果一路全绿，而那条功能从来没被验证过。
@@ -427,7 +497,7 @@ if (-not (Test-Path -LiteralPath $featPath)) {
     }
 }
 
-# 17) 落位规范：运行期产物只进 /data/adb/<id>/，不许散落
+# 18) 落位规范：运行期产物只进 /data/adb/<id>/，不许散落
 #     一个模块只有两个目录跟它有关：模块目录 /data/adb/modules/<id> 放代码，
 #     数据目录 /data/adb/<id> 放打点、日志、缓存。模块目录升级时整体替换，
 #     往里写运行数据等于每次升级都丢一次；写到别处则卸载后没人清理。
@@ -488,7 +558,7 @@ if ($tmpFiles.Count -gt 0) {
     Add-Result 'OK' '/data/local/tmp 未被长期占用'
 }
 
-# 18) 输出
+# 19) 输出
 $out | ForEach-Object { Write-Output $_ }
 Write-Output ("--- 检查结束: {0} 项失败, {1} 项警告 ---" -f $script:fail, $script:warn)
 if ($script:fail -gt 0) { exit 1 } else { exit 0 }
