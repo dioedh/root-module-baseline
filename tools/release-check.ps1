@@ -449,21 +449,37 @@ if (-not $script:gitExe) {
     $top = (& $script:gitExe -C $Module rev-parse --show-toplevel 2>$null)
     if ($top) { $gitRoot = ([string]$top).Trim() }
 }
+
+# 提交信息要取「属于这个模块的提交」。在别人的仓库里直接 git log -1 拿到的是仓库 HEAD，
+# 和这个模块毫无关系：骨架母版、以及 modules\ 下不入库的活模块，都会因此每次恒定报一条 WARN，
+# 把真警告淹掉。所以先排掉两种情况，其余按模块路径过滤历史。
+$leaf = Split-Path $Module -Leaf
+# (1) 骨架母版：它的历史是骨架史，前缀天然是 套件/规范/文档 这类词，永远不等于模块 id。
+# git rev-parse 返回正斜杠路径，Split-Path 给的是反斜杠，两边都过一遍 GetFullPath 再比。
+$isMaster = [bool]($gitRoot -and ($leaf -eq '模块基线' -or $leaf -eq 'LSP骨架') -and ([IO.Path]::GetFullPath((Split-Path $Module -Parent)) -eq [IO.Path]::GetFullPath($gitRoot)))
+# (2) 模块在仓库内但没入库（modules\* 属于本地活模块）：过滤后没有属于它的提交。
+$rel = ''
+if ($gitRoot -and $gitRoot -ne $Module) {
+    $rel = ($Module.Substring($gitRoot.Length).TrimStart('\', '/') -replace '\\', '/')
+}
 if (-not $gitRoot) {
     if ($script:gitExe) {
         Add-Result 'SKIP' '提交信息检查已跳过：模块目录不在任何 git 仓库内（独立目录开发，无提交可溯源）'
     }
+} elseif ($isMaster) {
+    Add-Result 'SKIP' "提交信息检查已跳过：$leaf 是骨架母版，仓库历史属于骨架改动，不是模块提交"
 } else {
     try {
-        $msg = Get-GitUtf8Line -Repo $Module -GitArgs @('log', '-1', '--pretty=%s')
-        if (-not [string]::IsNullOrWhiteSpace($msg)) {
-            if ($msg -match '^[A-Za-z0-9._-]+[:：]\s*\S') {
-                Add-Result 'OK' "提交信息格式: $msg"
-            } else {
-                Add-Result 'WARN' "提交信息不是 `<模块名>: 说明` 格式: $msg"
-            }
+        $gitArgs = @('log', '-1', '--pretty=%s')
+        if ($rel) { $gitArgs += @('--', ('"' + $rel + '"')) }
+        $msg = Get-GitUtf8Line -Repo $gitRoot -GitArgs $gitArgs
+        if ([string]::IsNullOrWhiteSpace($msg)) {
+            $where = if ($rel) { "（路径 $rel 在仓库内没有提交）" } else { '' }
+            Add-Result 'SKIP' "提交信息检查已跳过：还没有属于这个模块的提交$where"
+        } elseif ($msg -match '^[A-Za-z0-9._-]+[:：]\s*\S') {
+            Add-Result 'OK' "提交信息格式: $msg"
         } else {
-            Add-Result 'WARN' "取不到 git 提交信息（仓库内尚无提交，或 HEAD 不可读）"
+            Add-Result 'WARN' "提交信息不是 `<模块名>: 说明` 格式: $msg"
         }
     } catch {
         Add-Result 'WARN' "取不到 git 提交信息: $($_.Exception.Message)"
