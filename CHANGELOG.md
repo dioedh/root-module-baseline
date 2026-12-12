@@ -6,6 +6,12 @@
 
 ## 2026-12-12
 
+- **新增 `tools\sync-to-module.ps1`（骨架 → 模块同步工具）**：手工 `Copy-Item -Destination <已存在目录>` 会把源目录塞进目标里变成 `X\X`，`autoegress` 的 `common\common`、`META-INF\META-INF`、`zygisk\zygisk` 就是这么来的。工具按白名单逐个文件拷（源文件 → 目标文件），目标若已是目录直接报错，拷完立刻扫套层与 `.ps1` 语法，并按扩展名归一编码（`.ps1` BOM+CRLF、`.md` 无 BOM+LF）
+- **`build.ps1` 故意不在默认白名单里**：`autoegress` 的 `build.ps1` 比骨架多一段"先跑 `src\build-src.ps1` 重建二进制"，骨架那份又多 `-Bump` 与"骨架不写回版本"。整体覆盖会把编译阶段删掉，而删掉不报错、只会在下次打包时带旧二进制。工具对 `build.ps1` 只报差异，交人工合并
+- **`check.ps1` 第 21 段新增 ⑦「检测套件不许落后于骨架」，套件 17→18（`verify.ps1` 同步 18）**：模块 `# suite` 小于骨架即 WARN 并点名两边版本；大于骨架则提示该回抬骨架。实测：骨架 18、模块仍 17 时确实报出落后
+- **新增铁律 R24「骨架到模块只许走工具同步」+ `执行者约束.md` 第 10 条**：禁止手工 Copy-Item；模块套件落后必须当场同步。铁律 23→24
+- **两个活模块用新工具完成同步**：`autoegress` 12→17、`dns-filter` 11→17（覆盖 `tools\check.ps1` 与 `tools\verify.ps1`，`check.local.ps1` 原样保留），各跑三遍 0 失败 0 警告，真机验收 6 项全过（功能 8 项 / 13 项）。覆盖前备份在仓库外 `%TEMP%\skeleton-sync-*`
+
 - **去掉 `verify.ps1` 里 8 秒空等，改为触发一次入口再验**：首轮功能验收失败后原先是 `Start-Sleep -Seconds 8` 复测，那 8 秒没触发任何东西，纯粹赌时间，还把每台设备的验收拖长 8 秒。现改为：按 `service.sh` / `common/service.sh` / `start.sh` / `common/start.sh` 顺序找到入口，后台脱离执行一次（避免常驻进程把 adb 调用拖死），然后立刻复测，结论里写明触发了哪个入口
 - **新增铁律 R23「检测段不许空等周期」+ `执行者约束.md` 第 9 条**：抓不到就触发一次代码路径再验；只允许小于 2 秒的等待用于落盘收尾。铁律 22→23
 - **`check.ps1` 第 21 段新增 ⑥「不许空等」，套件 16→17（`verify.ps1` 同步 17）**：模块 `tools\*.ps1` 里 `Start-Sleep -Seconds ≥2` 或 `-MilliSeconds ≥2000` 判 FAIL。反向实测：临时插一个含 `Start-Sleep -Seconds 8` 的探针脚本，FAIL 同时点名 `_probe_sleep.ps1:1`；删掉后转 OK

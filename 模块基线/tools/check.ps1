@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 17
+# suite: 18
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -706,7 +706,8 @@ if ($null -eq $specPath) {
 #     ③ 不许同名目录套同名目录（X\X），那是 Copy-Item 拷进已存在目录的典型后果；
 #     ④ 变更记录按日期倒序、同一天不许两段、单行不许超 300 字符；
 #     ⑤ 仓库里只放仓库内容：散落物与临时产物命名一律不许留在仓库目录；
-#     ⑥ 检测段不许空等周期：2 秒以上的 Start-Sleep 一律判失败，改为触发一次代码路径再验。
+#     ⑥ 检测段不许空等周期：2 秒以上的 Start-Sleep 一律判失败，改为触发一次代码路径再验；
+#     ⑦ 模块的检测套件不许落后于骨架：落后就是新判据没进这个模块。
 #     索引不在（模块被单独拷出去）时整段跳过，不算失败。
 $idxPath = $null
 $d3 = Get-Item -LiteralPath $Root
@@ -830,6 +831,26 @@ if ($null -eq $idxPath) {
         Add-Result 'FAIL' ('检测段在空等周期（应改为直接触发一次代码路径再验）: ' + (($sleepHit | Select-Object -First 5) -join '、'))
     } else {
         Add-Result 'OK' '检测段没有 2 秒以上的空等'
+    }
+
+    # ⑦ 模块的检测套件落后于骨架：落后就意味着新判据没进这个模块，等于那段规范对它不存在
+    $skCheck = Join-Path $repoRoot '模块基线\tools\check.ps1'
+    $myCheck = Join-Path $Root 'tools\check.ps1'
+    if ((Test-Path -LiteralPath $skCheck) -and (Test-Path -LiteralPath $myCheck) -and
+        ((Resolve-Path -LiteralPath $myCheck).Path -ne (Resolve-Path -LiteralPath $skCheck).Path)) {
+        $skN = 0
+        $myN = 0
+        $m1 = Select-String -LiteralPath $skCheck -Pattern '^# suite:\s*(\d+)' | Select-Object -First 1
+        if ($m1) { $skN = [int]$m1.Matches[0].Groups[1].Value }
+        $m2 = Select-String -LiteralPath $myCheck -Pattern '^# suite:\s*(\d+)' | Select-Object -First 1
+        if ($m2) { $myN = [int]$m2.Matches[0].Groups[1].Value }
+        if ($myN -lt $skN) {
+            Add-Result 'WARN' ("检测套件落后于骨架（模块 $myN / 骨架 $skN）：新判据没进这个模块，用 tools\sync-to-module.ps1 同步")
+        } elseif ($myN -gt $skN) {
+            Add-Result 'WARN' ("检测套件比骨架还新（模块 $myN / 骨架 $skN）：该把改动回抬骨架了")
+        } else {
+            Add-Result 'OK' "检测套件与骨架同步（$myN）"
+        }
     }
 }
 # 22) 输出
