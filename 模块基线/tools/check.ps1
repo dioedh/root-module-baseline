@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 6
+# suite: 7
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -270,17 +270,17 @@ if ($looseZips.Count -gt 0) {
     Add-Result 'WARN' ("安装包不该放在模块根目录，统一放 dist\: " + (($looseZips | ForEach-Object { $_.Name }) -join ', '))
 }
 
-# 11) 有页面但没有「操作」按钮入口
+# 11) 有页面但没有「操作」按钮入口（判 FAIL：没有入口的界面等于没做）
 #    Magisk/KSU 的「操作」按钮只认 action.sh。有 webroot/ 却没有 action.sh，
 #    等于做了界面没有入口，是实际会踩的坑。
 $hasWebroot = Test-Path -LiteralPath (Join-Path $Root 'webroot')
 $hasAction = Test-Path -LiteralPath (Join-Path $Root 'action.sh')
 if ($hasWebroot -and -not $hasAction) {
-    Add-Result 'WARN' '有 webroot/ 页面但没有 action.sh，「操作」按钮没有入口'
+    Add-Result 'FAIL' '有 webroot/ 页面但没有 action.sh，「操作」按钮没有入口'
 } elseif ($hasAction) {
     $firstLine = Get-Content -LiteralPath (Join-Path $Root 'action.sh') -TotalCount 1
     if ($firstLine -notmatch '^#!') {
-        Add-Result 'WARN' 'action.sh 首行不是 shebang，部分管理器下点「操作」会没反应'
+        Add-Result 'FAIL' 'action.sh 首行不是 shebang，部分管理器下点「操作」会没反应'
     } else {
         Add-Result 'OK' 'action.sh 存在且带 shebang'
     }
