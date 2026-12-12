@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 10
+# suite: 11
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -273,8 +273,10 @@ if ($looseZips.Count -gt 0) {
 # 11) 页面入口双向体检
 #     正向：Magisk/KSU 的「操作」按钮只认 action.sh。有 webroot/ 却没有 action.sh，
 #           等于做了界面没有入口，是实际会踩的坑。
-#     反向（对应规范 13.0）：模块自己已经有常驻面板，就不该再叠 webroot/ + am start。
-#           一份内容两个入口，用户分不清进哪个，出故障也说不清坏在哪条路径。
+#     反向（对应规范 13.0）：模块自己已经有常驻面板，就不该再叠 webroot/，
+#           也不该用浏览器打开页面——一份内容两个入口，用户分不清进哪个，
+#           而且会被从管理器拽到外部应用。唯一例外是 am start -n 拉起随模块
+#           携带的 WebView 壳，这类判 OK。
 #     注意判据只认「自己直服页面的 UI 程序」。mihomo、mosdns 这类只处理数据面的
 #     常驻服务监听本机端口，但不是面板，不能拿它当重复入口的证据。
 $hasWebroot = Test-Path -LiteralPath (Join-Path $Root 'webroot')
@@ -311,15 +313,27 @@ foreach ($sn in @('post-fs-data.sh', 'service.sh', 'boot-completed.sh')) {
 
 if ($panelSignals.Count -gt 0) {
     $sig = (@($panelSignals | Select-Object -Unique) -join '；')
-    $amStart = $false
+    # 只看非注释行：注释里写「不要 am start」是说明，不是行为。
+    $amLines = @()
     if ($hasAction) {
         $actText = [IO.File]::ReadAllText((Join-Path $Root 'action.sh'), [Text.Encoding]::UTF8)
-        $amStart = ($actText -match '(?m)^(?!\s*#).*\bam\s+start')
+        $amLines = @([regex]::Matches($actText, '(?m)^(?!\s*#).*\bam\s+start[^\r\n]*') | ForEach-Object { $_.Value })
     }
-    if ($amStart) {
-        Add-Result 'FAIL' "已有常驻面板（$sig），又叠了 webroot/ + am start 第二入口：一份内容两个入口，用户分不清进哪个；按规范 13.0 把「操作」改回纯函数，页面由常驻面板直服"
-    } elseif ($hasWebroot) {
-        Add-Result 'WARN' "已有常驻面板（$sig），webroot/ 是多余静态页面：没人会打开它，页面应只由常驻面板直服"
+    # 13.0 的唯一例外是「am start -n <包名>/<活动>」拉起随模块携带的 WebView 壳；
+    # 用 -a VIEW -d http(s):// 或拉起浏览器包，都是浏览器路径，犯规。
+    # 把浏览器包名列出来，防止有人用 -n 显式点名浏览器绕过判据。
+    $browserPkgs = '(?i)com\.android\.chrome|com\.chrome$|com\.android\.browser|com\.tencent\.mtt|com\.UCMobile|com\.quark\.browser|org\.mozilla\.firefox|com\.heytap\.browser|com\.coloros\.browser|com\.mi\.globalbrowser|com\.android\.htmlviewer|com\.microsoft\.emmx'
+    $toShell = @(); $toBrowser = @()
+    foreach ($ln in $amLines) {
+        $pm = [regex]::Match($ln, '-n\s+([^/\s]+)/')
+        if ($pm.Success -and $pm.Groups[1].Value -notmatch $browserPkgs) { $toShell += $ln } else { $toBrowser += $ln }
+    }
+    if ($hasWebroot) {
+        Add-Result 'FAIL' "已有常驻面板（$sig），又带 webroot/ 页面：同一份内容存了两份，点开可能看到跟面板对不上的旧页面；页面只能由常驻面板直服"
+    } elseif ($toBrowser.Count -gt 0) {
+        Add-Result 'FAIL' "已有常驻面板（$sig），action.sh 却用浏览器打开页面：会把用户从管理器拽到外部应用；按规范 13.0 改纯函数（只回显状态与面板地址），或用 am start -n 拉起随模块携带的壳"
+    } elseif ($toShell.Count -gt 0) {
+        Add-Result 'OK' "已有常驻面板（$sig），action.sh 用 am start -n 拉起自带壳：符合规范 13.0 的唯一例外"
     }
 }
 
