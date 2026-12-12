@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 16
+# suite: 17
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -695,7 +695,7 @@ if ($null -eq $specPath) {
         }
     }
 }
-# 21) 单一真源与仓库卫生（索引不复述、目录不套娃、记录不逆序、不存非仓库内容）
+# 21) 单一真源与仓库卫生（索引不复述、目录不套娃、记录不逆序、不存非仓库内容、不空等）
 #     同一份事实存两处，手抄的那份必然过期，而且不会报错。已出过的四件事：
 #     大纲.md 写「# suite 4」而脚本早到 13；大纲漏收 AGENTS.md 与 templates\；
 #     CHANGELOG 的 2026-12-12 被切成两段、中间夹着 12-11 与「更早」；
@@ -705,7 +705,8 @@ if ($null -eq $specPath) {
 #     ② 仓库根的 .md 必须在索引里出现过（漏收就提醒，不阻断）；
 #     ③ 不许同名目录套同名目录（X\X），那是 Copy-Item 拷进已存在目录的典型后果；
 #     ④ 变更记录按日期倒序、同一天不许两段、单行不许超 300 字符；
-#     ⑤ 仓库里只放仓库内容：散落物与临时产物命名一律不许留在仓库目录。
+#     ⑤ 仓库里只放仓库内容：散落物与临时产物命名一律不许留在仓库目录；
+#     ⑥ 检测段不许空等周期：2 秒以上的 Start-Sleep 一律判失败，改为触发一次代码路径再验。
 #     索引不在（模块被单独拷出去）时整段跳过，不算失败。
 $idxPath = $null
 $d3 = Get-Item -LiteralPath $Root
@@ -809,6 +810,26 @@ if ($null -eq $idxPath) {
         } else {
             Add-Result 'OK' '仓库里只有仓库内容（无散落物、无临时产物）'
         }
+    }
+
+    # ⑥ 检测段不许空等周期：等一个周期说明"没抓到"，应直接触发一次代码路径再验
+    #    Start-Sleep 只允许小值（<2 秒，用于落盘/刷缓冲）；2 秒以上一律视为空等
+    $sleepHit = New-Object System.Collections.Generic.List[string]
+    foreach ($sf in (Get-ChildItem -LiteralPath $Root -Recurse -File -Filter *.ps1 -ErrorAction SilentlyContinue)) {
+        $ln2 = 0
+        foreach ($l in (Get-Content -LiteralPath $sf.FullName -Encoding UTF8)) {
+            $ln2++
+            if ($l -match 'Start-Sleep\s+-Seconds\s+(\d+)' -and [int]$Matches[1] -ge 2) {
+                $sleepHit.Add(($sf.Name + ':' + $ln2))
+            } elseif ($l -match 'Start-Sleep\s+-MilliSeconds\s+(\d+)' -and [int]$Matches[1] -ge 2000) {
+                $sleepHit.Add(($sf.Name + ':' + $ln2))
+            }
+        }
+    }
+    if ($sleepHit.Count -gt 0) {
+        Add-Result 'FAIL' ('检测段在空等周期（应改为直接触发一次代码路径再验）: ' + (($sleepHit | Select-Object -First 5) -join '、'))
+    } else {
+        Add-Result 'OK' '检测段没有 2 秒以上的空等'
     }
 }
 # 22) 输出

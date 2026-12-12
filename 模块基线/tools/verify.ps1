@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 装机后运行时检测
-# suite: 16
+# suite: 17
 #
 # 用法:
 #   .\tools\verify.ps1                      # 读 module.prop 的 id，自动选唯一在线设备
@@ -363,13 +363,25 @@ if ($NoProbe) {
     $remote = "/data/local/tmp/$Id.probe.sh"
     $v = Resolve-ProbeResult (Invoke-ProbeOnce $probe $remote)
     if ($v.Level -eq 'FAIL') {
+        # 首轮失败通常不是真失败，而是模块入口还没跑起来。这里不空等一个周期，
+        # 直接触发一次模块启动入口（service.sh / start.sh），再立刻复测。
         $first = $v.Msg
-        Start-Sleep -Seconds 8
+        $hit = $null
+        foreach ($c in @('service.sh', 'common/service.sh', 'start.sh', 'common/start.sh')) {
+            if (Test-Path -LiteralPath (Join-Path $Root ($c -replace '/', '\'))) { $hit = $c; break }
+        }
+        if ($hit) {
+            # 后台脱离执行：入口脚本可能是常驻进程，前台跑会把这条 adb 调用拖死
+            $o = @(Dev ("cd $modDir 2>/dev/null; if [ -f $modDir/$hit ]; then ( sh $modDir/$hit >/dev/null 2>&1 & ); echo TRIGGERED; else echo NOENTRY; fi"))
+            $trig = if (($o -join '') -match 'TRIGGERED') { "已触发 $hit" } else { "触发 $hit 未生效" }
+        } else {
+            $trig = '模块没有 service.sh / start.sh 可触发'
+        }
         $v2 = Resolve-ProbeResult (Invoke-ProbeOnce $probe $remote)
         if ($v2.Level -eq 'PASS') {
-            $v = @{ Level = 'PASS'; Msg = ("首轮失败（$first），8 秒后复测通过：" + $v2.Msg) }
+            $v = @{ Level = 'PASS'; Msg = ("首轮失败（$first）；$trig，原地复测通过：" + $v2.Msg) }
         } else {
-            $v = @{ Level = 'FAIL'; Msg = ("首轮失败（$first）；8 秒后复测仍失败（" + $v2.Msg + "）") }
+            $v = @{ Level = 'FAIL'; Msg = ("首轮失败（$first）；$trig，原地复测仍失败（" + $v2.Msg + "）") }
         }
     }
     Add-Row $v.Level '功能' $v.Msg
