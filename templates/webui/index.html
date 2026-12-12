@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<!-- 手机视口 + 安全区：不写 viewport-fit=cover，下面的 env(safe-area-inset-*) 全是 0，
+     内容会被刘海、挖孔和底部手势条切掉 -->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- 状态栏颜色分明暗两套：只给一个值，夜里状态栏会和页面打架 -->
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f7f8">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0a0b">
+<meta name="color-scheme" content="light dark">
+<title>模块名</title>
+<style>
+:root {
+  --bg: #f7f7f8;
+  --card: #ffffff;
+  --fg: #111114;
+  --mute: #6b6b76;
+  --line: #e6e6ea;
+  --accent: #0a84ff;
+  /* 强 ease-out：内置的 ease-out 太弱，进出场看着发闷 */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0a0a0b; --card: #16161a; --fg: #f2f2f5; --mute: #9a9aa5; --line: #26262c; }
+}
+* { box-sizing: border-box; }
+html {
+  /* 点按不闪灰块。去掉之后可点元素必须自己给 :active 反馈，否则按下去像没反应 */
+  -webkit-tap-highlight-color: transparent;
+  /* 横屏别把字放大 */
+  -webkit-text-size-adjust: 100%;
+  /* 别让下拉刷新把整页顶走 */
+  overscroll-behavior: none;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  /* 系统字体自带字重与字距调校，别急着换自定义字体 */
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", "Noto Sans CJK SC", sans-serif;
+  /* 用 dvh 跟着地址栏收放；100vh 是最大视口，底部按钮会被压到屏幕外 */
+  min-height: 100dvh;
+  padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  /* 一行别超过 65 个字宽，超了眼睛要来回找行首 */
+  max-width: 65ch;
+  margin: 0 auto;
+}
+h1 { margin: 0; font-size: 22px; line-height: 1.2; letter-spacing: -0.02em; }
+.sub { font-size: 13px; color: var(--mute); }
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 2px 14px;
+}
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--line);
+}
+.row:last-child { border-bottom: 0; }
+.row .k { color: var(--mute); font-size: 13px; }
+/* 等宽数字：状态数字变化时不会左右抖 */
+.row .v { font-variant-numeric: tabular-nums; }
+button {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--line);
+  background: var(--card);
+  border-radius: 12px;
+  padding: 13px 16px;
+  font-weight: 600;
+  /* 只写要变的属性，别用 transition: all */
+  transition: transform 120ms var(--ease-out), background 120ms var(--ease-out);
+  /* 告诉浏览器这里不做双击缩放，点击不再等 300ms */
+  touch-action: manipulation;
+  /* 长按不要选中按钮文字 */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+button:active { transform: scale(0.97); }
+.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+/* 触摸屏没有 hover，:hover 全部包在能力查询里，否则点完状态会粘住 */
+@media (hover: hover) and (pointer: fine) {
+  button:hover { background: var(--line); }
+  .primary:hover { background: #0071e3; }
+}
+@media (prefers-reduced-motion: reduce) {
+  button { transition: none; }
+  button:active { transform: none; }
+}
+</style>
+</head>
+<body>
+  <header>
+    <h1>模块名</h1>
+    <span class="sub" id="state">就绪</span>
+  </header>
+
+  <div class="card">
+    <div class="row"><span class="k">版本</span><span class="v">1.0.0</span></div>
+    <div class="row"><span class="k">运行状态</span><span class="v" id="run">未知</span></div>
+    <div class="row"><span class="k">已连续运行</span><span class="v" id="uptime">0 分钟</span></div>
+  </div>
+
+  <button class="primary" id="apply">立即应用</button>
+  <button id="restart">重载内核</button>
+
+  <p class="sub" id="tip">页面直连本机，不联网。关闭页面不会停止模块。</p>
+
+<script>
+(function () {
+  var state = document.getElementById('state');
+
+  // 按下即反馈由 CSS :active 负责，这里只处理结果，不接管按压过程
+  document.getElementById('apply').addEventListener('click', function () {
+    state.textContent = '已应用';
+    setTimeout(function () { state.textContent = '就绪'; }, 1200);
+  });
+
+  document.getElementById('restart').addEventListener('click', function () {
+    state.textContent = '重载中';
+    // 真实模块在这里调用自己的接口，例如 fetch('/api/restart')
+    setTimeout(function () { state.textContent = '就绪'; }, 1500);
+  });
+})();
+</script>
+</body>
+</html>

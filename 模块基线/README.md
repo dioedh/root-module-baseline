@@ -65,6 +65,7 @@
 | 根目录脚本 | `test`/`debug`/`hotload`/`pack` 类脚本进包即失败（`.ps1`/`.py` 为警告） |
 | 散落安装包 | 模块根目录出现 `.zip` 警告，安装包只放 `dist/` |
 | action.sh | 有 `webroot/` 却没 `action.sh` 直接失败（页面没有入口等于没做）；有则校验首行 shebang，非 shebang 也失败 |
+| 页面体检 | 有 `webroot/` 时逐条扫页面：禁缩放、`transition: all`、`ease-in`、`scale(0)`、外链资源判失败；缺 `viewport-fit=cover`、用 `100vh`、`:hover` 未包进能力查询、`backdrop-filter`、缺 `-webkit-tap-highlight-color`、`action.sh` 用 `file://` 判警告 |
 | verify.sh | 缺文件、或一条符合 `名称\|OK\|说明` 格式的行都没有即失败；仍是骨架模板只给警告 |
 | features.md | 标记为 `verify` 的功能，必须在 `verify.sh` 里有同名检查项，否则失败；整份缺失只给警告 |
 
@@ -79,7 +80,7 @@
 **身份与描述**
 
 - `description` 只写功能，不写版本号（版本在 `version` / `versionCode` 里），**不超过 120 字符**，超了打包失败。
-- 默认不加 WebUI（不放 `webroot/`）；需要页面时再单独加，并同时补 `action.sh`。**页面入口只能是模块管理器里的「操作」按钮**，不许再挂 APK、桌面快捷方式或外部页面，细则见根 `发布规范.md` 第一节第 13 条。
+- 默认不加 WebUI（不放 `webroot/`）；需要页面时再单独加，并同时补 `action.sh`。**页面入口只能是模块管理器里的「操作」按钮**，不许再挂 APK、桌面快捷方式或外部页面。细则见根 `发布规范.md` 第一节第 13 条，起手模板在根 `templates\webui\`（`index.html` + `action.sh`，整对拷）。
 
 **代码**
 
