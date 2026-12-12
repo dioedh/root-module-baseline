@@ -6,6 +6,7 @@
 
 ## 2026-12-12
 
+- `templates\webui\action.sh`：改成守护式启动（不带 `-f`，脚本起完即返回、不挂住终端），启动前按 `/proc/<pid>/cmdline` 里是否挂着本模块 webroot 识别并回收上一次遗留的 httpd（原来按 PIDFILE 记 PID 的那段写法已整段删除，不保留旧逻辑）；端口从 18080-18089 逐个探测，读 `/proc/net/tcp` 的 LISTEN 判断占用，确认真的在监听才 `am start`。发布规范第 13 条补 13.4「端口不能写死」并同步改 sh 示例（原示例 `PORT=$p` 无条件赋值 + `&` 的写法会「起不来也照样打开」，一并改掉）；`templates\webui\README.md` 端口说明同步；`模块基线\tools\check.ps1` 第 12 段新增 FAIL：action.sh 用 httpd 却只写得出一个端口字面量即判没做递推探测，套件号 8→9（`verify.ps1` 同步 9）；顺带修 `verify.ps1` 套件号停在 8、与 check 不同号的问题
 - 新增 `templates\webui\`：模块页面起手模板（`index.html` + `action.sh` + 说明）。页面按手机基线写（安全区、明暗 theme-color、点击不闪灰块、`touch-action`、`dvh`、`:hover` 能力查询、等宽数字），`action.sh` 用 busybox httpd 起在 127.0.0.1 再打开——`file://` 在 Android 7+ 跨应用被拦、浏览器也不认，点了没反应
 - 发布规范第 13 条补 13.1 页面基线 / 13.2 动效与数值 / 13.3 明确禁止，并把示例从 `file://` 改成本地 httpd；`模块基线\tools\check.ps1` 新增第 12 段「页面体检」，五项判 FAIL（禁缩放、`transition: all`、`ease-in`、`scale(0)`、外链资源）、六项判 WARN，套件号 7→8（`verify.ps1` 同步 8）；顺带清掉第 12 段重复的旧注释
 - `tools\release-check.ps1` 的「提交信息」判据改为按模块路径取提交：骨架母版（仓库根下的 `模块基线` / `LSP骨架`）直接跳过，仓库内没入库的活模块（`modules\*`）按路径过滤历史、查不到属于它的提交就跳过，只有模块自己的提交才校验 `<模块名>: 说明` 格式。此前一律取仓库 HEAD，导致每在骨架仓库里提交一次就多一条恒定 WARN 误报

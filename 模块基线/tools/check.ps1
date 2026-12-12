@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 8
+# suite: 9
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -357,6 +357,18 @@ if ($hasWebroot) {
         $act = [IO.File]::ReadAllText($actPath, [Text.Encoding]::UTF8)
         if (($act -match 'am\s+start[^\r\n]*file://') -and ($act -notmatch '127\.0\.0\.1|localhost')) {
             Add-Result 'WARN' 'action.sh 用 file:// 打开页面：Android 7 起跨应用被拦、浏览器也基本不认，改用 busybox httpd 走 127.0.0.1'
+        }
+        # 端口必须递推探测：出现 httpd 却只写得出一个端口字面量，就是把端口写死了。
+        # 多模块同机时谁先点谁占端口，写死单端口后起的那个服务起不来，浏览器打开的却是别人页面。
+        if ($act -match 'httpd') {
+            $colonPorts = [regex]::Matches($act, ':(\d{4,5})') | ForEach-Object { $_.Groups[1].Value }
+            $rangePorts = [regex]::Matches($act, '\b(1808\d)\b') | ForEach-Object { $_.Groups[1].Value }
+            $actPorts = @($colonPorts + $rangePorts | Select-Object -Unique)
+            if ($actPorts.Count -lt 2) {
+                Add-Result 'FAIL' 'action.sh 用 httpd 却只写了一个端口号：端口必须从 18080-18089 递推探测空闲端口，写死单端口多模块同机会打架'
+            } else {
+                Add-Result 'OK' "action.sh 端口为递推探测（$($actPorts.Count) 个候选端口）"
+            }
         }
     }
 }

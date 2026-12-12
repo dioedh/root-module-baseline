@@ -21,11 +21,14 @@ Android 7 起，跨应用传 `file://` 会被系统拦下；主流手机浏览�
 所以 `action.sh` 改用管理器自带的 busybox：
 
 ```sh
-busybox httpd -p 127.0.0.1:18080 -h "$MODDIR/webroot"
-am start -a android.intent.action.VIEW -d "http://127.0.0.1:18080/"
+# 18080-18089 逐个探测空闲端口，占到哪个用哪个
+for p in 18080 18081 18082 18083 18084 18085 18086 18087 18088 18089; do
+    busybox httpd -p 127.0.0.1:$p -h "$MODDIR/webroot" && break
+done
+am start -a android.intent.action.VIEW -d "http://127.0.0.1:$p/"
 ```
 
-只监听回环地址，不对外、不需要网络。端口固定 18080，两个模块同时用会打架，后起的那个只影响自己。
+只监听回环地址，不对外、不需要网络。端口不写死：从 18080 到 18089 自动挑一个空闲端口，多个模块同时用也不会互相顶掉。
 
 ## 页面本身的要求
 
