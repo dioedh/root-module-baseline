@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 11
+# suite: 12
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -26,6 +26,65 @@ function Add-Result([string]$level, [string]$msg) {
         'FAIL' { $script:fail++; $out.Add("[FAIL] $msg") }
         'WARN' { $script:warn++; $out.Add("[WARN] $msg") }
         default { $out.Add("[ OK ] $msg") }
+    }
+}
+
+# 页面基线体检：给一份 HTML 跑一遍手机基线判据。
+# 第 12 段（webroot/ 里的页面）和模块私有判据（check.local.ps1 里由面板直服的页面）
+# 共用这一份——同一条规则抄两遍，改一处漏一处，迟早两边判得不一样。
+function Test-PageFile([string]$Path, [string]$Label) {
+    $rawHtml = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
+    $f0 = $script:fail
+    $w0 = $script:warn
+    # 注释里的示例文字不算数：模板会写「别用 transition: all」这类说明，
+    # 直接扫原文会把说明本身判成违规。先去掉 HTML 与 CSS 注释再匹配。
+    $h = [regex]::Replace($rawHtml, '<!--.*?-->', ' ', 'Singleline')
+    $h = [regex]::Replace($h, '/\*.*?\*/', ' ', 'Singleline')
+
+    # 禁缩放是无障碍缺陷。正解不是放开缩放，而是把输入框字号调到 16px。
+    if ($h -match 'user-scalable\s*=\s*["'']?\s*(no|0)|maximum-scale\s*=\s*["'']?\s*1(?:\.0+)?') {
+        Add-Result 'FAIL' "$Label 禁用了缩放（user-scalable=no / maximum-scale=1）：无障碍缺陷，正解是把输入框字号调到 16px"
+    }
+    # transition: all 会把宽高、位移一并动起来，低端机必掉帧。
+    if ($h -match 'transition(?:-property)?\s*:\s*[^;]*\ball\b') {
+        Add-Result 'FAIL' "$Label 用了 transition: all：宽高和位移会一起动，逐条写清属性"
+    }
+    # ease-in 起步慢，正好卡在用户盯着看的那一刻（ease-in-out 不在禁止范围）。
+    if ($h -match '\bease-in\b(?!\s*-\s*out)') {
+        Add-Result 'FAIL' "$Label 用了 ease-in：起步慢，进出场统一换 ease-out"
+    }
+    # 从无到有在现实里不存在，起手给 0.95-0.97 配淡入。
+    if ($h -match 'scale\(\s*0(?:\.0+)?\s*\)') {
+        Add-Result 'FAIL' "$Label 用了 scale(0)：改成 scale(0.95-0.97) 配透明度并入"
+    }
+    # 页面必须离线自包含，引外部资源等于断网白屏。
+    $ext = @()
+    $ext += [regex]::Matches($h, '<(?:script|img|link|iframe|source|video|audio)\b[^>]*?(?:src|href)\s*=\s*["''](https?://[^"'']+)')
+    $ext += [regex]::Matches($h, 'url\(\s*["'']?(https?://[^)\s"'']+)')
+    $ext += [regex]::Matches($h, '@import\s+(?:url\()?\s*["'']?(https?://[^);\s"'']+)')
+    $bad = @($ext | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -notmatch '^https?://(127\.0\.0\.1|localhost)(:\d+)?(/|$)' } | Select-Object -Unique)
+    if ($bad.Count -gt 0) {
+        Add-Result 'FAIL' ("$Label 引了外部资源：{0}；模块可能没网，断网就是白屏" -f (($bad | Select-Object -First 2) -join ' / '))
+    }
+
+    # 下面是「多半出问题」的一档。
+    if ($h -notmatch 'viewport-fit\s*=\s*cover') {
+        Add-Result 'WARN' "$Label 的 viewport 没写 viewport-fit=cover：env(safe-area-inset-*) 全是 0，内容会被刘海和手势条切掉"
+    }
+    if ($h -match '\b100vh\b') {
+        Add-Result 'WARN' "$Label 用了 100vh：那是最大视口，底部按钮会被地址栏顶到屏幕外，改 100dvh"
+    }
+    if (($h -match ':hover') -and ($h -notmatch '@media[^{]*hover\s*:\s*hover')) {
+        Add-Result 'WARN' "$Label 有 :hover 但没有 @media (hover: hover) and (pointer: fine) 包裹：触摸屏点完状态会粘住"
+    }
+    if ($h -match 'backdrop-filter') {
+        Add-Result 'WARN' "$Label 用了 backdrop-filter：手机 WebView 上掉帧，与稳快准冲突"
+    }
+    if ($h -notmatch '-webkit-tap-highlight-color') {
+        Add-Result 'WARN' "$Label 没设 -webkit-tap-highlight-color：点一下会闪灰块"
+    }
+    if ($script:fail -eq $f0 -and $script:warn -eq $w0) {
+        Add-Result 'OK' "$Label 页面体检通过：手机基线齐全，未发现反模式"
     }
 }
 
@@ -347,61 +406,9 @@ if ($hasWebroot) {
         Add-Result 'FAIL' 'webroot/ 里没有 .html 页面，action.sh 点开是空白'
     }
     foreach ($pg in $pages) {
-        $pn = $pg.Name
-        $rawHtml = [IO.File]::ReadAllText($pg.FullName, [Text.Encoding]::UTF8)
-        $f0 = $script:fail
-        # 注释里的示例文字不算数：模板会写「别用 transition: all」这类说明，
-        # 直接扫原文会把说明本身判成违规。先去掉 HTML 与 CSS 注释再匹配。
-        $h = [regex]::Replace($rawHtml, '<!--.*?-->', ' ', 'Singleline')
-        $h = [regex]::Replace($h, '/\*.*?\*/', ' ', 'Singleline')
-        $w0 = $script:warn
-
-        # 禁缩放是无障碍缺陷。正解不是放开缩放，而是把输入框字号调到 16px。
-        if ($h -match 'user-scalable\s*=\s*["'']?\s*(no|0)|maximum-scale\s*=\s*["'']?\s*1(?:\.0+)?') {
-            Add-Result 'FAIL' "$pn 禁用了缩放（user-scalable=no / maximum-scale=1）：无障碍缺陷，正解是把输入框字号调到 16px"
-        }
-        # transition: all 会把宽高、位移一并动起来，低端机必掉帧。
-        if ($h -match 'transition(?:-property)?\s*:\s*[^;]*\ball\b') {
-            Add-Result 'FAIL' "$pn 用了 transition: all：宽高和位移会一起动，逐条写清属性"
-        }
-        # ease-in 起步慢，正好卡在用户盯着看的那一刻（ease-in-out 不在禁止范围）。
-        if ($h -match '\bease-in\b(?!\s*-\s*out)') {
-            Add-Result 'FAIL' "$pn 用了 ease-in：起步慢，进出场统一换 ease-out"
-        }
-        # 从无到有在现实里不存在，起手给 0.95-0.97 配淡入。
-        if ($h -match 'scale\(\s*0(?:\.0+)?\s*\)') {
-            Add-Result 'FAIL' "$pn 用了 scale(0)：改成 scale(0.95-0.97) 配透明度并入"
-        }
-        # 页面必须离线自包含，引外部资源等于断网白屏。
-        $ext = @()
-        $ext += [regex]::Matches($h, '<(?:script|img|link|iframe|source|video|audio)\b[^>]*?(?:src|href)\s*=\s*["''](https?://[^"'']+)')
-        $ext += [regex]::Matches($h, 'url\(\s*["'']?(https?://[^)\s"'']+)')
-        $ext += [regex]::Matches($h, '@import\s+(?:url\()?\s*["'']?(https?://[^);\s"'']+)')
-        $bad = @($ext | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -notmatch '^https?://(127\.0\.0\.1|localhost)(:\d+)?(/|$)' } | Select-Object -Unique)
-        if ($bad.Count -gt 0) {
-            Add-Result 'FAIL' ("$pn 引了外部资源：{0}；模块可能没网，断网就是白屏" -f (($bad | Select-Object -First 2) -join ' / '))
-        }
-
-        # 下面是「多半出问题」的一档。
-        if ($h -notmatch 'viewport-fit\s*=\s*cover') {
-            Add-Result 'WARN' "$pn 的 viewport 没写 viewport-fit=cover：env(safe-area-inset-*) 全是 0，内容会被刘海和手势条切掉"
-        }
-        if ($h -match '\b100vh\b') {
-            Add-Result 'WARN' "$pn 用了 100vh：那是最大视口，底部按钮会被地址栏顶到屏幕外，改 100dvh"
-        }
-        if (($h -match ':hover') -and ($h -notmatch '@media[^{]*hover\s*:\s*hover')) {
-            Add-Result 'WARN' "$pn 有 :hover 但没有 @media (hover: hover) and (pointer: fine) 包裹：触摸屏点完状态会粘住"
-        }
-        if ($h -match 'backdrop-filter') {
-            Add-Result 'WARN' "$pn 用了 backdrop-filter：手机 WebView 上掉帧，与稳快准冲突"
-        }
-        if ($h -notmatch '-webkit-tap-highlight-color') {
-            Add-Result 'WARN' "$pn 没设 -webkit-tap-highlight-color：点一下会闪灰块"
-        }
-        if ($script:fail -eq $f0 -and $script:warn -eq $w0) {
-            Add-Result 'OK' "$pn 页面体检通过：手机基线齐全，未发现反模式"
-        }
+        Test-PageFile -Path $pg.FullName -Label $pg.Name
     }
+
     # file:// 在 Android 7+ 跨应用被拦，浏览器也基本不认，点下去多数机器没反应。
     $actPath = Join-Path $Root 'action.sh'
     if (Test-Path -LiteralPath $actPath) {
@@ -621,7 +628,24 @@ if ($tmpFiles.Count -gt 0) {
     Add-Result 'OK' '/data/local/tmp 未被长期占用'
 }
 
-# 19) 输出
+# 19) 模块私有判据（扩展点）
+#     一个模块只能有一份 check.ps1，而模块自己的判据没法写在这份文件里——骨架一升级，
+#     整份文件被覆盖，私有判据就跟着没了（历史真事：autoegress 的私有段一旦被覆盖，
+#     「薄壳必须真的在包里」这类判据就静默消失，检查照绿）。所以留这个扩展点：
+#     模块把私有判据放在 tools\check.local.ps1，本脚本跑到这里 dot-source 它。
+#     dot-source 在同一作用域执行，里面可以直接用 $Root、$out、Add-Result。
+#     约定：骨架升级只覆盖 check.ps1，check.local.ps1 永不覆盖——
+#     公共判据归骨架、私有判据归模块，两边分开放，升级与私有互不影响。
+$localCheck = Join-Path $PSScriptRoot 'check.local.ps1'
+if (Test-Path -LiteralPath $localCheck) {
+    $localFail0 = $script:fail
+    . $localCheck
+    if ($script:fail -eq $localFail0) {
+        Add-Result 'OK' '模块私有判据（tools\check.local.ps1）全部通过'
+    }
+}
+
+# 20) 输出
 $out | ForEach-Object { Write-Output $_ }
 Write-Output ("--- 检查结束: {0} 项失败, {1} 项警告 ---" -f $script:fail, $script:warn)
 if ($script:fail -gt 0) { exit 1 } else { exit 0 }

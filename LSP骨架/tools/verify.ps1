@@ -1,5 +1,5 @@
 ﻿# LSP 骨架 · 装机后运行时检测
-# suite: 2
+# suite: 3
 #
 # 用法:
 #   .\tools\verify.ps1                      # 读 AndroidManifest 的 package，自动选唯一在线设备

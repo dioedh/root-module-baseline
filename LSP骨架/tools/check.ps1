@@ -1,5 +1,5 @@
 ﻿# LSP骨架 静态一致性检查
-# suite: 2
+# suite: 3
 #   只查"改包名漏改一处导致框架静默不加载"这类问题，不编译。
 #   构建时自动跑，也可以单独跑：.\tools\check.ps1
 param([string]$Root = (Split-Path $PSScriptRoot -Parent))
@@ -222,6 +222,16 @@ if (Test-Path -LiteralPath $maniVer) {
     } else {
         $fail.Add('AndroidManifest.xml 没有 versionCode，无法判断版本新旧')
     }
+}
+
+# ---------- 私有判据（扩展点） ----------
+#     模块自己的判据不能写进这份文件：骨架一升级整份被覆盖，私有判据静默消失，
+#     而且删完检查照样是绿的。所以约定写 tools\check.local.ps1，这里 dot-source 它。
+#     dot-source 在同一作用域执行，里面可以直接用 $Root、$fail、$warn。
+#     骨架升级只覆盖 check.ps1，check.local.ps1 永不覆盖。
+$localCheck = Join-Path $PSScriptRoot 'check.local.ps1'
+if (Test-Path -LiteralPath $localCheck) {
+    . $localCheck
 }
 
 # ---------- 输出 ----------
