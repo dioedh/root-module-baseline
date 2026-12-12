@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 14
+# suite: 15
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -740,11 +740,16 @@ if ($null -eq $idxPath) {
     }
 
     # ③ 同名目录套同名目录：把 X 拷进已存在的 X 里就会多一层，打包会原样带上手机
+    #    扫两处：被检模块根 + 仓库根。只扫模块根会漏——真事出在仓库根 modules\autoegress 下
     $nestHit = New-Object System.Collections.Generic.List[string]
-    foreach ($dir in (Get-ChildItem -LiteralPath $Root -Recurse -Directory -Force -ErrorAction SilentlyContinue)) {
-        if ($dir.FullName -match '\\\.git\\|\\dist\\|\\deps\\') { continue }
-        if (Test-Path -LiteralPath (Join-Path $dir.FullName $dir.Name) -PathType Container) {
-            $nestHit.Add($dir.FullName.Substring($Root.Length + 1).Replace('\', '/') + '/' + $dir.Name)
+    $scanRoots = @($Root)
+    if ($repoRoot -and ($repoRoot.TrimEnd('\') -ne $Root.TrimEnd('\'))) { $scanRoots += $repoRoot }
+    foreach ($sr in $scanRoots) {
+        foreach ($dir in (Get-ChildItem -LiteralPath $sr -Recurse -Directory -Force -ErrorAction SilentlyContinue)) {
+            if ($dir.FullName -match '\\\.git\\|\\dist\\|\\deps\\|\\node_modules\\|\\\.tmp_') { continue }
+            if (Test-Path -LiteralPath (Join-Path $dir.FullName $dir.Name) -PathType Container) {
+                $nestHit.Add($dir.FullName.Substring($sr.Length + 1).Replace('\', '/') + '/' + $dir.Name)
+            }
         }
     }
     if ($nestHit.Count -gt 0) {
