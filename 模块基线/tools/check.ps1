@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 9
+# suite: 10
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -270,9 +270,13 @@ if ($looseZips.Count -gt 0) {
     Add-Result 'WARN' ("安装包不该放在模块根目录，统一放 dist\: " + (($looseZips | ForEach-Object { $_.Name }) -join ', '))
 }
 
-# 11) 有页面但没有「操作」按钮入口（判 FAIL：没有入口的界面等于没做）
-#    Magisk/KSU 的「操作」按钮只认 action.sh。有 webroot/ 却没有 action.sh，
-#    等于做了界面没有入口，是实际会踩的坑。
+# 11) 页面入口双向体检
+#     正向：Magisk/KSU 的「操作」按钮只认 action.sh。有 webroot/ 却没有 action.sh，
+#           等于做了界面没有入口，是实际会踩的坑。
+#     反向（对应规范 13.0）：模块自己已经有常驻面板，就不该再叠 webroot/ + am start。
+#           一份内容两个入口，用户分不清进哪个，出故障也说不清坏在哪条路径。
+#     注意判据只认「自己直服页面的 UI 程序」。mihomo、mosdns 这类只处理数据面的
+#     常驻服务监听本机端口，但不是面板，不能拿它当重复入口的证据。
 $hasWebroot = Test-Path -LiteralPath (Join-Path $Root 'webroot')
 $hasAction = Test-Path -LiteralPath (Join-Path $Root 'action.sh')
 if ($hasWebroot -and -not $hasAction) {
@@ -283,6 +287,39 @@ if ($hasWebroot -and -not $hasAction) {
         Add-Result 'FAIL' 'action.sh 首行不是 shebang，部分管理器下点「操作」会没反应'
     } else {
         Add-Result 'OK' 'action.sh 存在且带 shebang'
+    }
+}
+
+# 11.1) 常驻面板识别：树里有可直接执行的 UI 程序（无扩展名二进制/脚本），
+#       或生命周期脚本里确实把它起来了。
+$panelSignals = @()
+$uiNameRx = '^(?:aeui|panelui|ui|panel)$|^(?:aeui|panelui)[-_].*$|[-_](?:ui|panelui)$'
+$uiFiles = @(Get-ChildItem -LiteralPath $Root -Recurse -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Extension -eq '' -and $_.Name -match $uiNameRx })
+if ($uiFiles.Count -gt 0) {
+    $names = @($uiFiles | ForEach-Object { $_.Name } | Select-Object -Unique | Select-Object -First 2)
+    $panelSignals += ('树内有 UI 程序 ' + ($names -join '/'))
+}
+foreach ($sn in @('post-fs-data.sh', 'service.sh', 'boot-completed.sh')) {
+    $sp = Join-Path $Root $sn
+    if (-not (Test-Path -LiteralPath $sp)) { continue }
+    $st = [IO.File]::ReadAllText($sp, [Text.Encoding]::UTF8)
+    if ($st -match '(?m)^(?!\s*#).*\b(?:aeui|panelui)\b') {
+        $panelSignals += "$sn 里启动了 UI 服务"
+    }
+}
+
+if ($panelSignals.Count -gt 0) {
+    $sig = (@($panelSignals | Select-Object -Unique) -join '；')
+    $amStart = $false
+    if ($hasAction) {
+        $actText = [IO.File]::ReadAllText((Join-Path $Root 'action.sh'), [Text.Encoding]::UTF8)
+        $amStart = ($actText -match '(?m)^(?!\s*#).*\bam\s+start')
+    }
+    if ($amStart) {
+        Add-Result 'FAIL' "已有常驻面板（$sig），又叠了 webroot/ + am start 第二入口：一份内容两个入口，用户分不清进哪个；按规范 13.0 把「操作」改回纯函数，页面由常驻面板直服"
+    } elseif ($hasWebroot) {
+        Add-Result 'WARN' "已有常驻面板（$sig），webroot/ 是多余静态页面：没人会打开它，页面应只由常驻面板直服"
     }
 }
 

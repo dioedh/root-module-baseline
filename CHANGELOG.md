@@ -6,6 +6,7 @@
 
 ## 2026-12-12
 
+- `发布规范.md` 第 13 条补 **13.0 适用前提**：`webroot/` + `action.sh` + busybox httpd + `am start` 这套只是「模块自身没有常驻界面」时的兜底入口，不是必做项；模块已自带常驻面板（自己起服务、自己直服页面）就不要再叠第二入口，「操作」按钮只做状态动作、不弹界面。判据只认自己直服页面的 UI 程序（如 `aeui`），mihomo、mosdns 这类只处理数据面的常驻服务不算面板；同时写明「用户显式偏好优先于本规范」。配套把 `模块基线\tools\check.ps1` 第 11 段由单向改双向：新增反向检测——已有常驻面板却又出现 `webroot/*.html` 或 `action.sh` 里的 `am start` 判 **FAIL**（只有多余静态页面、没有 `am start` 判 WARN），套件号 9→10（`verify.ps1` 同步 10）；`templates\webui\README.md` 顶部加「先确认该不该用」。起因：给自带 aeui 的模块照抄第 13 条装上重复入口，而旧检测只查「有 webroot 必须配 action.sh」这一个方向，不会报重复入口
 - `templates\webui\action.sh`：改成守护式启动（不带 `-f`，脚本起完即返回、不挂住终端），启动前按 `/proc/<pid>/cmdline` 里是否挂着本模块 webroot 识别并回收上一次遗留的 httpd（原来按 PIDFILE 记 PID 的那段写法已整段删除，不保留旧逻辑）；端口从 18080-18089 逐个探测，读 `/proc/net/tcp` 的 LISTEN 判断占用，确认真的在监听才 `am start`。发布规范第 13 条补 13.4「端口不能写死」并同步改 sh 示例（原示例 `PORT=$p` 无条件赋值 + `&` 的写法会「起不来也照样打开」，一并改掉）；`templates\webui\README.md` 端口说明同步；`模块基线\tools\check.ps1` 第 12 段新增 FAIL：action.sh 用 httpd 却只写得出一个端口字面量即判没做递推探测，套件号 8→9（`verify.ps1` 同步 9）；顺带修 `verify.ps1` 套件号停在 8、与 check 不同号的问题
 - 新增 `templates\webui\`：模块页面起手模板（`index.html` + `action.sh` + 说明）。页面按手机基线写（安全区、明暗 theme-color、点击不闪灰块、`touch-action`、`dvh`、`:hover` 能力查询、等宽数字），`action.sh` 用 busybox httpd 起在 127.0.0.1 再打开——`file://` 在 Android 7+ 跨应用被拦、浏览器也不认，点了没反应
 - 发布规范第 13 条补 13.1 页面基线 / 13.2 动效与数值 / 13.3 明确禁止，并把示例从 `file://` 改成本地 httpd；`模块基线\tools\check.ps1` 新增第 12 段「页面体检」，五项判 FAIL（禁缩放、`transition: all`、`ease-in`、`scale(0)`、外链资源）、六项判 WARN，套件号 7→8（`verify.ps1` 同步 8）；顺带清掉第 12 段重复的旧注释
