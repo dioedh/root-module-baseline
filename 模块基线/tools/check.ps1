@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 13
+# suite: 14
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -695,7 +695,94 @@ if ($null -eq $specPath) {
         }
     }
 }
-# 21) 输出
+# 21) 单一真源对账（索引不复述、目录不套娃、记录不逆序）
+#     同一份事实存两处，手抄的那份必然过期，而且不会报错。已出过的四件事：
+#     大纲.md 写「# suite 4」而脚本早到 13；大纲漏收 AGENTS.md 与 templates\；
+#     CHANGELOG 的 2026-12-12 被切成两段、中间夹着 12-11 与「更早」；
+#     modules\autoegress 里出现 common\common\、META-INF\META-INF\、zygisk\zygisk\。
+#     这一段只查"复制品"：复制品没有更新机制，所以它必然会腐坏。
+#     ① 索引里不许出现套件号数字，只许指向脚本首行；
+#     ② 仓库根的 .md 必须在索引里出现过（漏收就提醒，不阻断）；
+#     ③ 不许同名目录套同名目录（X\X），那是 Copy-Item 拷进已存在目录的典型后果；
+#     ④ 变更记录按日期倒序、同一天不许两段、单行不许超 300 字符。
+#     索引不在（模块被单独拷出去）时整段跳过，不算失败。
+$idxPath = $null
+$d3 = Get-Item -LiteralPath $Root
+for ($i = 0; $i -lt 4 -and $null -ne $d3; $i++) {
+    $cand = Join-Path $d3.FullName '大纲.md'
+    if (Test-Path -LiteralPath $cand) { $idxPath = $cand; break }
+    $d3 = $d3.Parent
+}
+if ($null -eq $idxPath) {
+    Add-Result 'OK' '未找到 大纲.md（模块单独拷出去时正常），跳过单一真源对账'
+} else {
+    $idxText = [IO.File]::ReadAllText($idxPath, [Text.Encoding]::UTF8)
+    $repoRoot = Split-Path -Parent $idxPath
+
+    # ① 索引复述了套件号：数字是副本，必然与脚本首行脱节
+    $dupSuite = [regex]::Matches($idxText, '#\s*suite\s*:?\s*\d+')
+    if ($dupSuite.Count -gt 0) {
+        Add-Result 'FAIL' ('大纲.md 复述了套件号（' + (($dupSuite | ForEach-Object { $_.Value }) -join '、') + '）：数字只许存在脚本首行，索引只能写"见脚本首行"')
+    } else {
+        Add-Result 'OK' '索引未复述套件号（套件号只有脚本首行一处）'
+    }
+
+    # ② 仓库根的 .md 没进索引：新加文档最容易漏的就是这一处
+    $missMd = New-Object System.Collections.Generic.List[string]
+    foreach ($mf in (Get-ChildItem -LiteralPath $repoRoot -File -Filter *.md -ErrorAction SilentlyContinue)) {
+        if ($mf.Name -eq '大纲.md') { continue }
+        if ($idxText -notmatch [regex]::Escape($mf.Name)) { $missMd.Add($mf.Name) }
+    }
+    if ($missMd.Count -gt 0) {
+        Add-Result 'WARN' ('仓库根这些 .md 没在大纲.md 里出现：' + (($missMd | Sort-Object) -join '、') + '（新文件要进索引）')
+    } else {
+        Add-Result 'OK' '仓库根的 .md 都已进索引'
+    }
+
+    # ③ 同名目录套同名目录：把 X 拷进已存在的 X 里就会多一层，打包会原样带上手机
+    $nestHit = New-Object System.Collections.Generic.List[string]
+    foreach ($dir in (Get-ChildItem -LiteralPath $Root -Recurse -Directory -Force -ErrorAction SilentlyContinue)) {
+        if ($dir.FullName -match '\\\.git\\|\\dist\\|\\deps\\') { continue }
+        if (Test-Path -LiteralPath (Join-Path $dir.FullName $dir.Name) -PathType Container) {
+            $nestHit.Add($dir.FullName.Substring($Root.Length + 1).Replace('\', '/') + '/' + $dir.Name)
+        }
+    }
+    if ($nestHit.Count -gt 0) {
+        Add-Result 'FAIL' ('出现同名目录套同名目录（Copy-Item 拷进已存在目录的后果，打包会带上）: ' + (($nestHit | Sort-Object -Unique) -join '、'))
+    } else {
+        Add-Result 'OK' '目录没有同名套层'
+    }
+
+    # ④ 变更记录：日期必须严格递减（同一天只留一段），单行不许太长
+    $clPath = Join-Path $repoRoot 'CHANGELOG.md'
+    if (-not (Test-Path -LiteralPath $clPath)) {
+        Add-Result 'OK' '未找到 CHANGELOG.md，跳过变更记录对账'
+    } else {
+        $cl = @(Get-Content -LiteralPath $clPath -Encoding UTF8)
+        $dates = @()
+        foreach ($l in $cl) { if ($l -match '^##\s+(\d{4}-\d{2}-\d{2})') { $dates += $Matches[1] } }
+        $badOrder = New-Object System.Collections.Generic.List[string]
+        for ($k = 1; $k -lt $dates.Count; $k++) {
+            if ([string]::CompareOrdinal($dates[$k], $dates[$k - 1]) -ge 0) {
+                $badOrder.Add(('{0} → {1}' -f $dates[$k - 1], $dates[$k]))
+            }
+        }
+        if ($badOrder.Count -gt 0) {
+            Add-Result 'FAIL' ('变更记录日期没有严格倒序（同一天也不许两段）: ' + (($badOrder | Sort-Object -Unique) -join '、'))
+        } else {
+            Add-Result 'OK' ('变更记录日期倒序、无重复段（共 ' + $dates.Count + ' 天）')
+        }
+        $longLines = New-Object System.Collections.Generic.List[string]
+        $ln = 0
+        foreach ($l in $cl) { $ln++; if ($l.Length -gt 300) { $longLines.Add("第 $ln 行 $($l.Length) 字符") } }
+        if ($longLines.Count -gt 0) {
+            Add-Result 'WARN' ('变更记录有超长单行（一条记录应分条写）: ' + (($longLines | Select-Object -First 5) -join '、'))
+        } else {
+            Add-Result 'OK' '变更记录没有超长单行'
+        }
+    }
+}
+# 22) 输出
 $out | ForEach-Object { Write-Output $_ }
 Write-Output ("--- 检查结束: {0} 项失败, {1} 项警告 ---" -f $script:fail, $script:warn)
 if ($script:fail -gt 0) { exit 1 } else { exit 0 }
