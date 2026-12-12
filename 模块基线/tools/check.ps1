@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 18
+# suite: 20
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -707,7 +707,8 @@ if ($null -eq $specPath) {
 #     ④ 变更记录按日期倒序、同一天不许两段、单行不许超 300 字符；
 #     ⑤ 仓库里只放仓库内容：散落物与临时产物命名一律不许留在仓库目录；
 #     ⑥ 检测段不许空等周期：2 秒以上的 Start-Sleep 一律判失败，改为触发一次代码路径再验；
-#     ⑦ 模块的检测套件不许落后于骨架：落后就是新判据没进这个模块。
+#     ⑦ 模块的检测套件不许落后于骨架：落后就是新判据没进这个模块；
+#     ⑧ 升满 5 个版本没上传仓库就提醒（基线在模块目录 .upload-baseline）。
 #     索引不在（模块被单独拷出去）时整段跳过，不算失败。
 $idxPath = $null
 $d3 = Get-Item -LiteralPath $Root
@@ -850,6 +851,38 @@ if ($null -eq $idxPath) {
             Add-Result 'WARN' ("检测套件比骨架还新（模块 $myN / 骨架 $skN）：该把改动回抬骨架了")
         } else {
             Add-Result 'OK' "检测套件与骨架同步（$myN）"
+        }
+    }
+
+    # ⑧ 升了 5 个版本还没上传仓库：提醒不能靠人记，得有个数
+    #    基线写在模块目录的 .upload-baseline（上次上传时的 versionCode），由 tools\mark-uploaded.ps1 写入。
+    $mp = Join-Path $Root 'module.prop'
+    $isSkel = ($Root.TrimEnd('\') -eq (Join-Path $repoRoot '模块基线').TrimEnd('\'))
+    if ($isSkel) {
+        Add-Result 'OK' '骨架自身不做上传提醒（它随仓库一起传，版本不递增）'
+    } elseif (Test-Path -LiteralPath $mp) {
+        $curCode = 0
+        $mc = Select-String -LiteralPath $mp -Pattern '^\s*versionCode\s*=\s*(\d+)' | Select-Object -First 1
+        if ($mc) { $curCode = [int]$mc.Matches[0].Groups[1].Value }
+        $blf = Join-Path $Root '.upload-baseline'
+        if ($curCode -le 0) {
+            Add-Result 'OK' '没有 versionCode，跳过上传提醒'
+        } elseif (-not (Test-Path -LiteralPath $blf)) {
+            Add-Result 'WARN' ("没有上传基线（当前 versionCode $curCode）：跑一次 tools\mark-uploaded.ps1 记下起点，之后每升 5 个版本会提醒上传")
+        } else {
+            $base = 0
+            $bt = (Get-Content -LiteralPath $blf -Raw).Trim()
+            if ($bt -match '^\d+$') { $base = [int]$bt }
+            $gap = $curCode - $base
+            if ($base -le 0) {
+                Add-Result 'WARN' '上传基线文件内容不是数字，重跑 tools\mark-uploaded.ps1'
+            } elseif ($gap -ge 5) {
+                Add-Result 'WARN' ("已升 $gap 个版本未上传仓库（基线 $base → 当前 $curCode）：该把模块推上去了；推完跑 tools\mark-uploaded.ps1 记新基线")
+            } elseif ($gap -lt 0) {
+                Add-Result 'WARN' ("当前 versionCode $curCode 低于上传基线 $base：版本回退了，确认基线是否该重记")
+            } else {
+                Add-Result 'OK' ("距上次上传升了 $gap 个版本（基线 $base → 当前 $curCode，满 5 个提醒）")
+            }
         }
     }
 }
