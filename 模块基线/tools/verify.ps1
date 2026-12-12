@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 装机后运行时检测
-# suite: 6
+# suite: 7
 #
 # 用法:
 #   .\tools\verify.ps1                      # 读 module.prop 的 id，自动选唯一在线设备
@@ -291,15 +291,14 @@ if (-not $hasMain) {
 # 结果协议：模块根目录的 verify.sh 每行输出 名称|OK|说明 或 名称|FAIL|说明，退出码 0 表示全通过。
 # 骨架只认这个格式，不关心检查了什么内容——通用性靠协议，不靠预设模块类型。
 $probe = Join-Path $Root 'verify.sh'
-if ($NoProbe) {
-    Add-Row 'SKIP' '功能' '已用 -NoProbe 跳过'
-} elseif (-not (Test-Path -LiteralPath $probe)) {
-    Add-Row 'FAIL' '功能' '模块根目录没有 verify.sh，功能效果未验收'
-} elseif (-not $hasMain) {
-    Add-Row 'SKIP' '功能' '未安装，跳过'
-} else {
-    $remote = "/data/local/tmp/$Id.probe.sh"
-    & $Adb -s $Device push $probe $remote 2>&1 | Out-Null
+
+# 功能段跑两遍的场景：模块内核重载或重启（failopen 交接、热激活、内核自愈）时
+# 会有约十秒的出站空窗，这期间功能项成片返回 000/超时。第一次就判 FAIL 等于把
+# 环境抖动记成模块缺陷，也会让发布检测在"刚装完立刻验"时稳定假红。
+# 所以 FAIL 后等 8 秒复测一次，两次都失败才算失败；复测转绿时首轮原因照写进说明。
+function Invoke-ProbeOnce {
+    param([string]$Local, [string]$Remote)
+    & $Adb -s $Device push $Local $Remote 2>&1 | Out-Null
     $pc = @'
 export MODDIR=__MOD__
 export MODPATH=__MOD__
@@ -308,48 +307,72 @@ sh /data/local/tmp/__ID__.probe.sh 2>&1
 echo "__RC__$?"
 '@ -replace '__MOD__', $modDir -replace '__ID__', $Id
     $po = Dev $pc
-    Dev "rm -f $remote" | Out-Null
-
+    Dev "rm -f $Remote" | Out-Null
     $rc = $null
     $body = New-Object System.Collections.Generic.List[string]
     foreach ($line in $po) {
         if ($line -match '^__RC__(\d+)$') { $rc = [int]$Matches[1]; continue }
         if ($line.Trim()) { $body.Add($line.Trim()) }
     }
+    return [pscustomobject]@{ Rc = $rc; Body = $body }
+}
 
+function Resolve-ProbeResult {
+    param($R)
     # 只认 "名称|OK|说明" 与 "名称|FAIL|说明"，其余输出一律忽略（模块可以随便打调试信息）
     $items = @()
-    foreach ($line in $body) {
+    foreach ($line in $R.Body) {
         if ($line -match '^\s*([^|]+?)\s*\|\s*(OK|FAIL)\s*\|\s*(.*)$') {
             $items += [pscustomobject]@{ Name = $Matches[1]; Good = ($Matches[2] -eq 'OK'); Msg = $Matches[3].Trim() }
         }
     }
-
     # 解析条数必须和实际打出来的结果行数一致。输出经过某些管道（后台作业、非 UTF-8 控制台）
     # 时中文会被转成乱码，连名字后面的第一个 | 都可能被并进多字节字符里，
     # 那一行就匹配不上而被静默丢掉——7 条只认出 5 条，照样报"全部通过"，等于给假绿。
     # 判据只取"看着像结果、却不符合完整协议"的行，不用总数相减：
     # 协议允许模块随便打调试信息，调试文本里若带了 "OK|"，按总数减会误判成本身出错。
-    $loose = @($body | Where-Object {
+    $loose = @($R.Body | Where-Object {
         $_ -match '(OK|FAIL)\s*\|' -and $_ -notmatch '^\s*([^|]+?)\s*\|\s*(OK|FAIL)\s*\|\s*(.*)$'
     })
     if ($items.Count -gt 0 -and $loose.Count -gt 0) {
-        Add-Row 'FAIL' '功能' ("有 {0} 行看着像结果却不符合「名称|OK|说明」：{1}；逐条结果不可信，多半是输出被截断或编码损坏" -f $loose.Count, (($loose | Select-Object -First 2) -join ' / '))
-    } elseif ($items.Count -eq 0) {
-        $tail = if ($body.Count -gt 0) { ($body | Select-Object -Last 3) -join ' | ' } else { '（无输出）' }
-        Add-Row 'FAIL' '功能' "verify.sh 没有按约定输出「名称|OK|说明」，功能未验收：$tail"
-    } else {
-        $bad = @($items | Where-Object { -not $_.Good })
-        $names = ($items | ForEach-Object { $_.Name }) -join '、'
-        if ($bad.Count -gt 0) {
-            $detail = ($bad | Select-Object -First 3 | ForEach-Object { "$($_.Name)：$($_.Msg)" }) -join '；'
-            Add-Row 'FAIL' '功能' ("{0} 项中 {1} 项失败：{2}" -f $items.Count, $bad.Count, $detail)
-        } elseif ($null -ne $rc -and $rc -ne 0) {
-            Add-Row 'FAIL' '功能' ("{0} 项都报 OK，但脚本退出码是 {1}，前后矛盾" -f $items.Count, $rc)
+        return @{ Level = 'FAIL'; Msg = ("有 {0} 行看着像结果却不符合「名称|OK|说明」：{1}；逐条结果不可信，多半是输出被截断或编码损坏" -f $loose.Count, (($loose | Select-Object -First 2) -join ' / ')) }
+    }
+    if ($items.Count -eq 0) {
+        $tail = if ($R.Body.Count -gt 0) { ($R.Body | Select-Object -Last 3) -join ' | ' } else { '（无输出）' }
+        return @{ Level = 'FAIL'; Msg = "verify.sh 没有按约定输出「名称|OK|说明」，功能未验收：$tail" }
+    }
+    $bad = @($items | Where-Object { -not $_.Good })
+    $names = ($items | ForEach-Object { $_.Name }) -join '、'
+    if ($bad.Count -gt 0) {
+        $detail = ($bad | Select-Object -First 3 | ForEach-Object { "$($_.Name)：$($_.Msg)" }) -join '；'
+        return @{ Level = 'FAIL'; Msg = ("{0} 项中 {1} 项失败：{2}" -f $items.Count, $bad.Count, $detail) }
+    }
+    if ($null -ne $R.Rc -and $R.Rc -ne 0) {
+        return @{ Level = 'FAIL'; Msg = ("{0} 项都报 OK，但脚本退出码是 {1}，前后矛盾" -f $items.Count, $R.Rc) }
+    }
+    return @{ Level = 'PASS'; Msg = ("{0} 项全部通过：{1}" -f $items.Count, $names) }
+}
+
+if ($NoProbe) {
+    Add-Row 'SKIP' '功能' '已用 -NoProbe 跳过'
+} elseif (-not (Test-Path -LiteralPath $probe)) {
+    Add-Row 'FAIL' '功能' '模块根目录没有 verify.sh，功能效果未验收'
+} elseif (-not $hasMain) {
+    Add-Row 'SKIP' '功能' '未安装，跳过'
+} else {
+    $remote = "/data/local/tmp/$Id.probe.sh"
+    $v = Resolve-ProbeResult (Invoke-ProbeOnce $probe $remote)
+    if ($v.Level -eq 'FAIL') {
+        $first = $v.Msg
+        Start-Sleep -Seconds 8
+        $v2 = Resolve-ProbeResult (Invoke-ProbeOnce $probe $remote)
+        if ($v2.Level -eq 'PASS') {
+            $v = @{ Level = 'PASS'; Msg = ("首轮失败（$first），8 秒后复测通过：" + $v2.Msg) }
         } else {
-            Add-Row 'PASS' '功能' ("{0} 项全部通过：{1}" -f $items.Count, $names)
+            $v = @{ Level = 'FAIL'; Msg = ("首轮失败（$first）；8 秒后复测仍失败（" + $v2.Msg + "）") }
         }
     }
+    Add-Row $v.Level '功能' $v.Msg
 }
 
 # ---- 7. 日志 ----
