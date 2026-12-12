@@ -6,6 +6,9 @@
 
 ## 2026-12-12
 
+- **`autoegress\build.ps1` 合并完成**：以骨架版为基础重写（保住 `-Bump`、`$inModule`、"骨架目录不写回版本"、超 9 进位），把模块私有的第 1.5 节"打包前先跑 `src\build-src.ps1` 重建二进制"插回原位，并在头注释里标死这段同步时不许覆盖。合并后 167 行，章节 1 / 1.5 / 2 / 3 / 4 / 5 顺序正确，语法解析 0 错误
+- **`sync-to-module.ps1` 的 build.ps1 判定从"哈希相等"改为"骨架关键逻辑在不在"**：原判定会把"模块多一段私有阶段"误报成差异，真相是那种差异本就应该存在。现按 `-Bump`、`$inModule`、`$doBump`、`build-info.txt`、`versionCode=$code` 五个标记逐个核，缺哪个直接点名；齐全则报 OK 并注明"另有私有编译阶段"
+
 - **新增 `tools\sync-to-module.ps1`（骨架 → 模块同步工具）**：手工 `Copy-Item -Destination <已存在目录>` 会把源目录塞进目标里变成 `X\X`，`autoegress` 的 `common\common`、`META-INF\META-INF`、`zygisk\zygisk` 就是这么来的。工具按白名单逐个文件拷（源文件 → 目标文件），目标若已是目录直接报错，拷完立刻扫套层与 `.ps1` 语法，并按扩展名归一编码（`.ps1` BOM+CRLF、`.md` 无 BOM+LF）
 - **`build.ps1` 故意不在默认白名单里**：`autoegress` 的 `build.ps1` 比骨架多一段"先跑 `src\build-src.ps1` 重建二进制"，骨架那份又多 `-Bump` 与"骨架不写回版本"。整体覆盖会把编译阶段删掉，而删掉不报错、只会在下次打包时带旧二进制。工具对 `build.ps1` 只报差异，交人工合并
 - **`check.ps1` 第 21 段新增 ⑦「检测套件不许落后于骨架」，套件 17→18（`verify.ps1` 同步 18）**：模块 `# suite` 小于骨架即 WARN 并点名两边版本；大于骨架则提示该回抬骨架。实测：骨架 18、模块仍 17 时确实报出落后

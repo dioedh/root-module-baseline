@@ -123,15 +123,19 @@ foreach ($rel in $Files) {
 
 # ---- 2.5 build.ps1 只比对、不覆盖 ----
 # 模块常在 build.ps1 里加私有阶段（先编译 src\ 再打包），整体覆盖等于把这段删掉，
-# 而删掉不会报错，只会在下次打包时把旧二进制打进去。所以这里只报差异，交给人工合并。
+# 而删掉不会报错，只会在下次打包时把旧二进制打进去。所以这里只判"骨架关键逻辑还在不在"，
+# 不判哈希相等——模块多一段私有阶段是对的，不该被当成差异报警。
 $sb = Join-Path $skel 'build.ps1'
 $mb = Join-Path $mod 'build.ps1'
 if ((Test-Path -LiteralPath $sb -PathType Leaf) -and (Test-Path -LiteralPath $mb -PathType Leaf) -and ($Files -notcontains 'build.ps1')) {
-    $sameBuild = (Get-FileHash -LiteralPath $sb -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $mb -Algorithm SHA256).Hash
-    if ($sameBuild) {
-        Say 'OK' 'build.ps1 与骨架一致'
+    $mbText = [IO.File]::ReadAllText($mb)
+    $markers = @('-Bump', '$inModule', '$doBump', 'build-info.txt', 'versionCode=$code')
+    $missing = @($markers | Where-Object { -not $mbText.Contains($_) })
+    if ($missing.Count -eq 0) {
+        $extra = if ($mbText -match 'build-src\.ps1') { '（另有私有编译阶段）' } else { '' }
+        Say 'OK' "build.ps1 含骨架全部关键逻辑$extra"
     } else {
-        Say 'WARN' 'build.ps1 与骨架不同（模块可能有私有阶段，也可能缺骨架新功能），未覆盖，需人工合并'
+        Say 'WARN' ('build.ps1 缺骨架逻辑：' + ($missing -join '、') + '；不要整体覆盖，人工把缺的部分补进去')
     }
 }
 
