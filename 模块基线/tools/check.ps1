@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 12
+# suite: 13
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -645,7 +645,57 @@ if (Test-Path -LiteralPath $localCheck) {
     }
 }
 
-# 20) 输出
+# 20) 规范铁律对账（改规范必须带判据）
+#     发布规范.md 的「铁律」节是一张表：编号 | 铁律 | 谁保证 | 判据。
+#     光写条款不写判据，条款等于没写——这一段就是防这个：
+#     ① 表必须存在，且不少于 20 条；
+#     ② 标「机器」的行，判据列必须真的指向 check.ps1 / release-check.ps1 / verify.ps1 之一；
+#     ③ 「谁保证」只许三种写法，别自创第四种。
+#     规范文件不在仓库里（模块被单独拷出去）时跳过，不算失败。
+$specPath = $null
+$d = Get-Item -LiteralPath $Root
+for ($i = 0; $i -lt 4 -and $null -ne $d; $i++) {
+    $cand = Join-Path $d.FullName '发布规范.md'
+    if (Test-Path -LiteralPath $cand) { $specPath = $cand; break }
+    $d = $d.Parent
+}
+if ($null -eq $specPath) {
+    Add-Result 'OK' '未找到发布规范.md（模块单独拷出去时正常），跳过铁律对账'
+} else {
+    $spText = [IO.File]::ReadAllText($specPath, [Text.Encoding]::UTF8)
+    $blk = [regex]::Match($spText, '<!--\s*铁律:start\s*-->(.*?)<!--\s*铁律:end\s*-->', 'Singleline')
+    if (-not $blk.Success) {
+        Add-Result 'FAIL' '发布规范.md 缺少「铁律」表（<!-- 铁律:start --> … <!-- 铁律:end -->）'
+    } else {
+        $total = 0
+        $cntMachine = 0
+        $cntBoth = 0
+        $cntHuman = 0
+        $bad = New-Object System.Collections.Generic.List[string]
+        $noGate = New-Object System.Collections.Generic.List[string]
+        foreach ($line in ($blk.Groups[1].Value -split "`n")) {
+            if ($line -notmatch '^\s*\|\s*(R\d{2})\s*\|') { continue }
+            $total++
+            $cells = @($line.Trim().Trim('|') -split '\|' | ForEach-Object { $_.Trim() })
+            if ($cells.Count -lt 4) { $bad.Add($cells[0]); continue }
+            $who = $cells[2]
+            switch ($who) {
+                '机器'     { $cntMachine++ }
+                '机器+人'  { $cntBoth++ }
+                '只能人守' { $cntHuman++ }
+                default    { $bad.Add($cells[0] + '(' + $who + ')'); continue }
+            }
+            if ($who -eq '机器' -and $cells[3] -notmatch '(check|release-check|verify)\.ps1') { $noGate.Add($cells[0]) }
+        }
+        if ($total -lt 20) { Add-Result 'FAIL' ("发布规范.md 铁律只有 {0} 条，少于 20 条" -f $total) }
+        if ($bad.Count -gt 0) { Add-Result 'FAIL' ('铁律「谁保证」写错，只许 机器 / 机器+人 / 只能人守: ' + (($bad | Sort-Object -Unique) -join '、')) }
+        if ($noGate.Count -gt 0) { Add-Result 'FAIL' ('标「机器」的铁律没指向具体判据脚本: ' + (($noGate | Sort-Object -Unique) -join '、')) }
+        if ($total -ge 20 -and $bad.Count -eq 0 -and $noGate.Count -eq 0) {
+            Add-Result 'OK' ("规范铁律 {0} 条对账通过（机器 {1} / 机器+人 {2} / 只能人守 {3}）" -f $total, $cntMachine, $cntBoth, $cntHuman)
+        }
+    }
+}
+# 21) 输出
 $out | ForEach-Object { Write-Output $_ }
 Write-Output ("--- 检查结束: {0} 项失败, {1} 项警告 ---" -f $script:fail, $script:warn)
 if ($script:fail -gt 0) { exit 1 } else { exit 0 }

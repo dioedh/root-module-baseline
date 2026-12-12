@@ -68,6 +68,7 @@
 | 页面体检 | 有 `webroot/` 时逐条扫页面：禁缩放、`transition: all`、`ease-in`、`scale(0)`、外链资源判失败；缺 `viewport-fit=cover`、用 `100vh`、`:hover` 未包进能力查询、`backdrop-filter`、缺 `-webkit-tap-highlight-color`、`action.sh` 用 `file://` 判警告 |
 | verify.sh | 缺文件、或一条符合 `名称\|OK\|说明` 格式的行都没有即失败；仍是骨架模板只给警告 |
 | features.md | 标记为 `verify` 的功能，必须在 `verify.sh` 里有同名检查项，否则失败；整份缺失只给警告 |
+| 规范铁律对账 | `发布规范.md` 的「铁律」表必须存在且不少于 20 条；「谁保证」只许 机器 / 机器+人 / 只能人守；标「机器」的行判据必须指向 `check.ps1` / `release-check.ps1` / `verify.ps1`，否则失败 |
 
 ## 约定
 
