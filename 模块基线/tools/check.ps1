@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 15
+# suite: 16
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -695,7 +695,7 @@ if ($null -eq $specPath) {
         }
     }
 }
-# 21) 单一真源对账（索引不复述、目录不套娃、记录不逆序）
+# 21) 单一真源与仓库卫生（索引不复述、目录不套娃、记录不逆序、不存非仓库内容）
 #     同一份事实存两处，手抄的那份必然过期，而且不会报错。已出过的四件事：
 #     大纲.md 写「# suite 4」而脚本早到 13；大纲漏收 AGENTS.md 与 templates\；
 #     CHANGELOG 的 2026-12-12 被切成两段、中间夹着 12-11 与「更早」；
@@ -704,7 +704,8 @@ if ($null -eq $specPath) {
 #     ① 索引里不许出现套件号数字，只许指向脚本首行；
 #     ② 仓库根的 .md 必须在索引里出现过（漏收就提醒，不阻断）；
 #     ③ 不许同名目录套同名目录（X\X），那是 Copy-Item 拷进已存在目录的典型后果；
-#     ④ 变更记录按日期倒序、同一天不许两段、单行不许超 300 字符。
+#     ④ 变更记录按日期倒序、同一天不许两段、单行不许超 300 字符；
+#     ⑤ 仓库里只放仓库内容：散落物与临时产物命名一律不许留在仓库目录。
 #     索引不在（模块被单独拷出去）时整段跳过，不算失败。
 $idxPath = $null
 $d3 = Get-Item -LiteralPath $Root
@@ -784,6 +785,29 @@ if ($null -eq $idxPath) {
             Add-Result 'WARN' ('变更记录有超长单行（一条记录应分条写）: ' + (($longLines | Select-Object -First 5) -join '、'))
         } else {
             Add-Result 'OK' '变更记录没有超长单行'
+        }
+    }
+
+    # ⑤ 仓库里只放仓库内容：不进版本控制的东西，一律不许留在仓库目录
+    #    两类：未被跟踪且未被忽略的散落物；临时产物命名（.tmp_* / *.bak / *.orig / *~，即使被忽略也算）
+    if (-not (Test-Path -LiteralPath (Join-Path $repoRoot '.git')) -or -not (Get-Command git -ErrorAction SilentlyContinue)) {
+        Add-Result 'OK' '不在 git 仓库内或缺 git，跳过"只放仓库内容"检查'
+    } else {
+        $stray = New-Object System.Collections.Generic.List[string]
+        foreach ($t in (Get-ChildItem -LiteralPath $repoRoot -Force -ErrorAction SilentlyContinue)) {
+            if ($t.Name -eq '.git') { continue }
+            if ($t.Name -match '^\.tmp_|\.bak$|\.orig$|~$') { $stray.Add($t.Name + '（临时产物命名）') }
+        }
+        foreach ($l in (& git -C $repoRoot status --porcelain --untracked-files=all 2>$null)) {
+            if ($l -match '^\?\?\s+(.+)$') {
+                $nm = $Matches[1].Trim('"')
+                if ($stray -notcontains $nm) { $stray.Add($nm + '（未跟踪也未忽略）') }
+            }
+        }
+        if ($stray.Count -gt 0) {
+            Add-Result 'FAIL' ('仓库目录里有不属于仓库的内容，直接删或挪到仓库外: ' + (($stray | Select-Object -First 5) -join '、'))
+        } else {
+            Add-Result 'OK' '仓库里只有仓库内容（无散落物、无临时产物）'
         }
     }
 }
