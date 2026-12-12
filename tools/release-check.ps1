@@ -17,6 +17,21 @@ $script:fail = 0
 $script:warn = 0
 $out = New-Object System.Collections.Generic.List[string]
 
+# git 不一定在 PATH 上（Windows 上常见：Git 装在自定义目录，只有 GUI 补了 PATH）。
+# 这里一次性解析出来，后续都走 $script:gitExe；解析不到就是 null，相关段按「本机无 git」降级，
+# 而不是让裸 `git` 变成未识别命令、把整份检查在第 431 行打断（实测就是这么断的）。
+$script:gitExe = $null
+foreach ($gc in @(
+    $env:GIT_EXE,
+    (Get-Command git -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source),
+    "$env:ProgramFiles\Git\bin\git.exe",
+    "${env:ProgramFiles(x86)}\Git\bin\git.exe",
+    "$env:LOCALAPPDATA\Programs\Git\bin\git.exe",
+    'D:\实用软件\Git\bin\git.exe'
+)) {
+    if ($gc -and (Test-Path -LiteralPath $gc)) { $script:gitExe = $gc; break }
+}
+
 function Add-Result([string]$level, [string]$msg) {
     switch ($level) {
         'FAIL' { $script:fail++; $out.Add("[FAIL] $msg") }
@@ -31,10 +46,11 @@ function Add-Result([string]$level, [string]$msg) {
 # 这里落盘取原始字节再按 UTF-8 读，保证任何调用方式下文案一致。
 function Get-GitUtf8Line {
     param([string]$Repo, [string[]]$GitArgs)
+    if (-not $script:gitExe) { return $null }
     $tmp = [IO.Path]::Combine([IO.Path]::GetTempPath(), [IO.Path]::GetRandomFileName())
     try {
         $argList = @('-C', ('"' + $Repo + '"')) + $GitArgs
-        $p = Start-Process -FilePath 'git' -ArgumentList $argList -RedirectStandardOutput $tmp -NoNewWindow -Wait -PassThru
+        $p = Start-Process -FilePath $script:gitExe -ArgumentList $argList -RedirectStandardOutput $tmp -NoNewWindow -Wait -PassThru
         if ($p.ExitCode -ne 0) { return $null }
         return ([IO.File]::ReadAllText($tmp, [Text.Encoding]::UTF8)).Trim()
     } finally {
@@ -425,14 +441,18 @@ if (Test-Path -LiteralPath $gitCfg) {
 # 开发的模块（打完包就交付、不挂仓库）每次都报 WARN 属于恒定噪声，会掩盖真正的警告。
 # 所以先判断有没有仓库：没有就跳过并说明；在仓库里却取不到提交，才仍然报 WARN。
 $gitRoot = ''
-if (Test-Path -LiteralPath (Join-Path $Module '.git')) {
+if (-not $script:gitExe) {
+    Add-Result 'SKIP' '提交信息检查已跳过：本机找不到 git（不在 PATH，常见安装路径也没有）'
+} elseif (Test-Path -LiteralPath (Join-Path $Module '.git')) {
     $gitRoot = $Module
 } else {
-    $top = (git -C $Module rev-parse --show-toplevel 2>$null)
+    $top = (& $script:gitExe -C $Module rev-parse --show-toplevel 2>$null)
     if ($top) { $gitRoot = ([string]$top).Trim() }
 }
 if (-not $gitRoot) {
-    Add-Result 'SKIP' '提交信息检查已跳过：模块目录不在任何 git 仓库内（独立目录开发，无提交可溯源）'
+    if ($script:gitExe) {
+        Add-Result 'SKIP' '提交信息检查已跳过：模块目录不在任何 git 仓库内（独立目录开发，无提交可溯源）'
+    }
 } else {
     try {
         $msg = Get-GitUtf8Line -Repo $Module -GitArgs @('log', '-1', '--pretty=%s')
@@ -455,15 +475,16 @@ if (-not $gitRoot) {
 # 下次 new-module.ps1 建出来的模块带着上一次的临时改动。母版的问题要在母版外复现、修完再回收。
 try {
     $repoRoot = ''
-    if (Test-Path -LiteralPath (Join-Path $Module '.git')) { $repoRoot = $Module }
+    if (-not $script:gitExe) { $repoRoot = '' }
+    elseif (Test-Path -LiteralPath (Join-Path $Module '.git')) { $repoRoot = $Module }
     else {
-        $top = (git -C $Module rev-parse --show-toplevel 2>$null)
+        $top = (& $script:gitExe -C $Module rev-parse --show-toplevel 2>$null)
         if ($LASTEXITCODE -eq 0 -and $top) { $repoRoot = $top.Trim() }
     }
     if ($repoRoot) {
         $skeleton = Join-Path $repoRoot '模块基线'
         if (Test-Path -LiteralPath $skeleton) {
-            $dirty = @(git -C $repoRoot status --porcelain -- '模块基线' 2>$null)
+            $dirty = @(& $script:gitExe -C $repoRoot status --porcelain -- '模块基线' 2>$null)
             if ($dirty.Count -gt 0) {
                 Add-Result 'WARN' ("骨架目录有未提交改动（{0} 处），确认不是临时调试留下的" -f $dirty.Count)
             } else {
