@@ -36,6 +36,14 @@ _RUN=/data/adb/$_ID/run
 [ -n "$_ID" ] && echo "$(date +%s)" > "$_RUN/svc.start" 2>/dev/null
 # ---- 打点结束 ----
 
+# ---- 限流库：lib/ratelimit.sh（整段可删）----
+# 目标级令牌桶：同一 host/IP 在短窗口内重复才拒绝，跨目标并行不受影响（§16）。
+# 模块里没有这个库时整段跳过，不影响启动。
+if [ -n "$_ID" ] && [ -f "$MODDIR/lib/ratelimit.sh" ]; then
+  STATE_DIR=/data/adb/$_ID
+  . "$MODDIR/lib/ratelimit.sh"
+  rl_gc
+fi
 # 你的逻辑写在下面。默认什么都不做。
 
 # ---- 动态检测：退出打点（整段可删）----

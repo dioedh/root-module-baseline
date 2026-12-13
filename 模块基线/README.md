@@ -31,6 +31,7 @@
    - `post-fs-data.sh`：开机早期，/data 已挂载，阻塞启动，别放耗时操作
    - `service.sh`：late_start，适合起常驻进程
    - `boot-completed.sh`：开机完成后再跑
+   - `lib/ratelimit.sh`：目标级令牌桶。同一 host/IP 短窗口内重发才拒绝，跨目标并行不受影响（口径见 `执行者约束.md` §16）。`service.sh` 已自动 source 并在启动时跑一次 `rl_gc`；探测脚本用 `rl_allow <host> <ip>` 判放行，返回 1 就跳过该目标，不要据此判死节点
 4. 要覆盖系统文件就放 `system/` 下对应路径；
 5. 跑 `.\build.ps1`，产物在 `dist\`。
 
