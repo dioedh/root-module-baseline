@@ -268,7 +268,10 @@ if ($targetZip) {
         $sensitive = @($names | Where-Object {
             $_ -match '(?i)(^|/)(subs|pools|health|store|subs\.bak)\.json$' -or
             $_ -match '(?i)^snap/' -or
-            $_ -match '(?i)\.(pem|key|p12|pfx)$' -or
+            # 证书文件默认一律算凭证；ca/roots 与 roots 只有公开根证书（用来校验上游站点），
+            # 不含任何私钥，随包发布是正常形态，不能判 FAIL。私钥走 .key 后缀，仍会命中下面这条。
+            ($_ -match '(?i)\.(pem|p12|pfx)$' -and $_ -notmatch '(?i)(^|/)(ca/roots|roots)/') -or
+            $_ -match '(?i)\.key$' -or
             $_ -match '(?i)(^|/)id_rsa' -or
             # 只认"整个文件名就是凭证"的形态（credentials.json / token.txt）。
             # 早先按子串匹配 credential|token|secret，tokenizer.sh 这种正常文件会被判 FAIL。
