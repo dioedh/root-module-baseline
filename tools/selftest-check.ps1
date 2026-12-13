@@ -61,6 +61,18 @@ $probes = @(
             $dd = Join-Path $mod 'dist'
             New-Item -ItemType Directory -Force -Path $dd > $null
             foreach ($v in 1..6) { Set-Content -LiteralPath (Join-Path $dd ("probe-v1.0.$v.zip")) -Value 'x' -Encoding utf8 }
+        } },
+    @{ Name = '铁律表制表符'; Expect = '制表符'; Setup = {
+            param($mod, $repoDir)
+            $sp = Join-Path $repoDir '发布规范.md'
+            $txt = [IO.File]::ReadAllText($sp)
+            $txt = [regex]::Replace($txt, '(?m)^\| R01 \|', ('| R01 |' + [char]9))
+            [IO.File]::WriteAllText($sp, $txt, (New-Object Text.UTF8Encoding($false)))
+        } },
+    @{ Name = 'Start-Sleep 位置参数'; Expect = '空等'; Setup = {
+            param($mod)
+            New-Item -ItemType Directory -Force -Path (Join-Path $mod 'tools') > $null
+            Set-Content -LiteralPath (Join-Path $mod 'tools\probe_sleep_pos.ps1') -Value 'Start-Sleep 8' -Encoding utf8
         } }
 )
 

@@ -41,7 +41,9 @@ if (-not $st) {
 
 # 2) 拉取（rebase 保持线性，autostash 防冲突丢改动）
 git @net pull --rebase --autostash $url main 2>&1 | Select-Object -Last 3
+if ($LASTEXITCODE -ne 0) { throw "[失败] 拉取/rebase 未成功（退出码 $LASTEXITCODE），已停在推送之前" }
 
 # 3) 推送
 git @net push $url main 2>&1 | Select-Object -Last 3
+if ($LASTEXITCODE -ne 0) { throw "[失败] 推送未成功（退出码 $LASTEXITCODE），远端没有更新" }
 Write-Output "[同步完成] $(git log -1 --format='%h %s')"

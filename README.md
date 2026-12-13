@@ -138,8 +138,8 @@ cd ..\..
 
 产物在模块自己的 `dist\` 下：
 
-- `<id>-<version>.zip` 安装包
-- `<id>-<version>.zip.sha256` 完整性校验
+- `<id>-v<版本>.zip` 安装包
+- `<id>-v<版本>.zip.sha256` 完整性校验
 - zip 内附 `build-info.txt`：id / 版本 / 打包时间 / 机器名 / commit，排错时一眼定位
 
 ---
@@ -194,7 +194,7 @@ cd D:\工作流目录\模块开发基线
 
 - `update.json` 与 `module.prop` 的 version / versionCode 是否一致，`zipUrl` 是否指向当前版本
 - README 里有没有出现版本号（主页只写功能）
-- `dist\` 里有没有与版本匹配的 `<id>-<version>.zip`
+- `dist\` 里有没有与版本匹配的 `<id>-v<版本>.zip`
 - 包内有没有订阅、节点、令牌类文件，有没有混进测试/热更脚本
 
 **只检查，不上传。** 上传要动网络、令牌和 Release 资产，不可逆，一律人工确认后执行。完整的发布口径（主页文案要求、回读校验、红线）见 [`发布规范.md`](发布规范.md)。
@@ -255,25 +255,20 @@ cd D:\工作流目录\模块开发基线
 
 骨架改动只改骨架目录本身（`模块基线\`、`LSP骨架\`），已建好的模块**不会自动同步**。这是故意的：共享一份 `check.ps1` 看着省事，但那份一旦改坏，所有模块会同时打不出包。
 
-需要同步时手动拷过去，业务脚本不动。改的是哪个文件就拷哪个，别整目录覆盖：
+需要同步时只许走工具，禁止手工 `Copy-Item`（R24）：手拷会把源目录塞进目标目录变成 `X\X`，也会把模块私有的编译阶段一起覆盖掉，而且覆盖完不报错。
 
 ```powershell
-# 检查与打包
-Copy-Item .\模块基线\tools\check.ps1  .\modules\<模块名>\tools\check.ps1
-Copy-Item .\模块基线\tools\verify.ps1 .\modules\<模块名>\tools\verify.ps1
-Copy-Item .\模块基线\build.ps1        .\modules\<模块名>\build.ps1
-# 安装期脚本：改过 service.d 清理或安装流程时，这两个必须跟
-Copy-Item .\模块基线\customize.sh    .\modules\<模块名>\customize.sh
-Copy-Item .\模块基线\uninstall.sh    .\modules\<模块名>\uninstall.sh
-# 功能清单：只在模块还没有这份文件时拷模板，已有的表是你的内容，别覆盖
-if (-not (Test-Path .\modules\<模块名>\features.md)) {
-    Copy-Item .\模块基线\features.md .\modules\<模块名>\features.md
-}
+# 默认只同步 tools\check.ps1 与 tools\verify.ps1，按白名单逐文件写
+.\tools\sync-to-module.ps1 -Module .\modules\<模块名>
+# 先看计划，不落盘
+.\tools\sync-to-module.ps1 -Module .\modules\<模块名> -DryRun
+# 改过安装流程时，显式点名要跟的文件
+.\tools\sync-to-module.ps1 -Module .\modules\<模块名> -Files tools\check.ps1,tools\verify.ps1,customize.sh,uninstall.sh
 ```
 
-LSP 线同理，把 `模块基线` 换成 `LSP骨架`：`tools\check.ps1`、`tools\verify.ps1`、`build.ps1` 直接拷，`features.md` 只补缺。
+`build.ps1` 故意不在默认白名单：模块常在它上面加私有阶段（先跑 `src\build-src.ps1` 重建二进制），整体覆盖会把那段删掉且不报错，工具只报差异，交人工合并。`features.md` 只在模块没有时补模板，已有的表是模块自己的内容。LSP 线用 `-From .\LSP骨架` 指向另一条骨架，两条线的文件互不通用。
 
-**模块自己的判据写在 `tools\check.local.ps1`，不要写进 `check.ps1`。** 上面这些拷贝之所以能整份覆盖，前提就是 `check.ps1` 里只有公共判据。模块专属的（本模块壳叫什么、页面放在哪、哪个包里必须有什么）放 `check.local.ps1`：骨架第 19 段会 dot-source 它，同一作用域，里面可以直接用 `$Root`、`$out`、`Add-Result`，不需要自己解析参数；LSP 线那份用的是 `$fail` / `$warn` 两个 List，按 `$fail.Add(...)` 报失败。把私有判据写进 `check.ps1` 的后果很隐蔽——同步一次就被删掉，而且删完检查照样是绿的，没人会发现少了一项。
+**模块自己的判据写在 `tools\check.local.ps1`，不要写进 `check.ps1`。** 同步工具之所以敢整份覆盖，前提就是 `check.ps1` 里只有公共判据。模块专属的（本模块壳叫什么、页面放在哪、哪个包里必须有什么）放 `check.local.ps1`：骨架第 19 段会 dot-source 它，同一作用域，里面可以直接用 `$Root`、`$out`、`Add-Result`，不需要自己解析参数；LSP 线那份用的是 `$fail` / `$warn` 两个 List，按 `$fail.Add(...)` 报失败。把私有判据写进 `check.ps1` 的后果很隐蔽——同步一次就被删掉，而且删完检查照样是绿的，没人会发现少了一项。
 
 公共判据也不要抄一份进私有文件。页面基线体检直接调 `Test-PageFile -Path <文件> -Label <显示名>`（骨架已定义），写 `$fail.Add(...)` 之外不要复制那几十行正则——抄一份的结果是两边规则各自漂移，改了骨架模块那份还是旧的。
 

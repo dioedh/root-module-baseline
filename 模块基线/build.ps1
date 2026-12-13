@@ -9,6 +9,26 @@ if (-not $Root) { $Root = $PSScriptRoot }
 $Root = (Resolve-Path -LiteralPath $Root).Path
 $DistDir = Join-Path $Root 'dist'
 
+# ---- 0. 产物留存：dist 只留最近 5 个版本（R31）----
+# 必须跑在 check 之前。check.ps1 第 27 段对"超 5 个"判 FAIL，而本脚本 check 非 0 就 throw，
+# 所以留存若放在打包之后，包一旦攒到第 6 个，check 先红、这里中止，自动清理永远执行不到——
+# R31 写的"build.ps1 每次打完自动清"就成了一纸空文，只能手工删才能继续打包。
+# 排序看版本号，不看时间；解析不出版本号的包不动它（由 check 第 27 段后半点名）。
+function Invoke-DistRetention {
+    if (-not (Test-Path -LiteralPath $DistDir)) { return }
+    $zips = @(Get-ChildItem -LiteralPath $DistDir -Filter *.zip -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '-v(\d+\.\d+\.\d+)\.zip$' })
+    if ($zips.Count -le 5) { return }
+    $sorted = @($zips | Sort-Object { [version](([regex]::Match($_.Name, '-v(\d+\.\d+\.\d+)\.zip$')).Groups[1].Value) })
+    $old = @($sorted[0..($sorted.Count - 6)])
+    foreach ($o in $old) {
+        Remove-Item -LiteralPath $o.FullName -Force
+        Remove-Item -LiteralPath ($o.FullName + '.sha256') -Force -ErrorAction SilentlyContinue
+    }
+    Write-Output ("[留存] 清掉 " + $old.Count + " 个旧包，dist 保留最近 5 个版本")
+}
+Invoke-DistRetention
+
 # ---- 1. 静态检查 ----
 # 每个模块自带一份 tools\check.ps1，各管各的规则，互不影响。
 # 刻意不做"仓库共享一份"：共享脚本一旦改坏，所有模块会同时打不出包，
@@ -72,7 +92,11 @@ Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 if (-not (Test-Path -LiteralPath $DistDir)) { New-Item -ItemType Directory -Path $DistDir | Out-Null }
-$zipPath = Join-Path $DistDir ("{0}-{1}.zip" -f $id, $ver)
+# 包名统一带 v：R31 与 check.ps1 第 27 段只认 <id>-v<版本>.zip。
+# module.prop 里写 1.2.3 还是 v1.2.3 都归一到同一个名字，否则清单少写一个 v，
+# 打出来的包立刻被自己的检查判 FAIL，等于一条规则把另一条堵死。
+$bareVer = $ver -replace '^v', ''
+$zipPath = Join-Path $DistDir ("{0}-v{1}.zip" -f $id, $bareVer)
 if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
 
 # 排除按"规则"来，不靠文件名清单：清单法漏一个名字，那个文件就会跟着包上手机。
@@ -151,20 +175,17 @@ $shaFile = "$zipPath.sha256"
 [IO.File]::WriteAllText($shaFile, "$sha  $([IO.Path]::GetFileName($zipPath))`n",
     (New-Object System.Text.UTF8Encoding($false)))
 
-# ---- 5.5 产物留存：dist 只留最近 5 个版本（R31）----
-# 每打一次包攒一个，实测单模块能攒到 54 个 1.8 GB。留 5 个够回滚，再多只占盘。
-# 排序看版本号，不看时间；版本号解析不出来的包不动它。
-$distDir = Split-Path -Parent $zipPath
-$zips = @(Get-ChildItem -LiteralPath $distDir -Filter *.zip -File -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -match '-v(\d+\.\d+\.\d+)\.zip$' })
-if ($zips.Count -gt 5) {
-    $sorted = @($zips | Sort-Object { [version](([regex]::Match($_.Name, '-v(\d+\.\d+\.\d+)\.zip$')).Groups[1].Value) })
-    $old = @($sorted[0..($sorted.Count - 6)])
-    foreach ($o in $old) {
-        Remove-Item -LiteralPath $o.FullName -Force
-        Remove-Item -LiteralPath ($o.FullName + '.sha256') -Force -ErrorAction SilentlyContinue
-    }
-    Write-Output ("[留存] 清掉 " + $old.Count + " 个旧包，dist 保留最近 5 个版本")
+# ---- 5.5 产物留存：打完再收一次尾 ----
+# 起手（第 0 段）已经清过，这里再调一次是兜底：万一有人手动往 dist 里塞了旧包，
+# 也保证"打完包之后 dist 一定只有最近 5 个版本"。
+# 注意 $zipPath 可能落在别的 dist（-Root 指到子目录时），所以这里按实际 dist 调。
+if ((Split-Path -Parent $zipPath) -ne $DistDir) {
+    $savedDist = $DistDir
+    $DistDir = Split-Path -Parent $zipPath
+    Invoke-DistRetention
+    $DistDir = $savedDist
+} else {
+    Invoke-DistRetention
 }
 
 Write-Output ""

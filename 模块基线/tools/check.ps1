@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 22
+# suite: 23
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -656,7 +656,7 @@ if (Test-Path -LiteralPath $localCheck) {
 # 20) 规范铁律对账（改规范必须带判据）
 #     发布规范.md 的「铁律」节是一张表：编号 | 铁律 | 谁保证 | 判据。
 #     光写条款不写判据，条款等于没写——这一段就是防这个：
-#     ① 表必须存在，且不少于 20 条；
+#     ① 表必须存在，条数与标题声明一致、编号从 R01 连续、行内不许有制表符；
 #     ② 标「机器」的行，判据列必须真的指向 check.ps1 / release-check.ps1 / verify.ps1 之一；
 #     ③ 「谁保证」只许三种写法，别自创第四种。
 #     规范文件不在仓库里（模块被单独拷出去）时跳过，不算失败。
@@ -681,11 +681,16 @@ if ($null -eq $specPath) {
         $cntHuman = 0
         $bad = New-Object System.Collections.Generic.List[string]
         $noGate = New-Object System.Collections.Generic.List[string]
+        $ids = New-Object System.Collections.Generic.List[string]
+        $dirtyRow = New-Object System.Collections.Generic.List[string]
         foreach ($line in ($blk.Groups[1].Value -split "`n")) {
             if ($line -notmatch '^\s*\|\s*(R\d{2})\s*\|') { continue }
             $total++
             $cells = @($line.Trim().Trim('|') -split '\|' | ForEach-Object { $_.Trim() })
             if ($cells.Count -lt 4) { $bad.Add($cells[0]); continue }
+            $ids.Add($cells[0])
+            if ($line.IndexOf([char]9) -ge 0) { $dirtyRow.Add($cells[0] + '(含制表符)') }
+            if (([regex]::Matches($line, [regex]::Escape('`')).Count % 2) -ne 0) { $dirtyRow.Add($cells[0] + '(反引号不成对)') }
             $who = $cells[2]
             switch ($who) {
                 '机器'     { $cntMachine++ }
@@ -695,10 +700,24 @@ if ($null -eq $specPath) {
             }
             if ($who -eq '机器' -and $cells[3] -notmatch '(check|release-check|verify)\.ps1') { $noGate.Add($cells[0]) }
         }
-        if ($total -lt 20) { Add-Result 'FAIL' ("发布规范.md 铁律只有 {0} 条，少于 20 条" -f $total) }
+        $declared = 0
+        $hm = [regex]::Match($spText, '##\s*铁律（(\d+)\s*条')
+        if ($hm.Success) { $declared = [int]$hm.Groups[1].Value }
+        if ($declared -eq 0) {
+            Add-Result 'FAIL' '发布规范.md 铁律标题没有声明条数（应为「## 铁律（N 条…）」）'
+        } elseif ($total -ne $declared) {
+            Add-Result 'FAIL' ("铁律标题声明 {0} 条，表里实际 {1} 条" -f $declared, $total)
+        }
+        $expectIds = @(1..$total | ForEach-Object { 'R{0:D2}' -f $_ })
+        if (($ids -join ',') -ne ($expectIds -join ',')) {
+            Add-Result 'FAIL' ('铁律编号不连续或有多余行：表里 ' + $total + ' 行，编号 ' + (($ids | Select-Object -First 3) -join '/') + ' … ' + (($ids | Select-Object -Last 2) -join '/'))
+        }
+        if ($dirtyRow.Count -gt 0) {
+            Add-Result 'FAIL' ('铁律行有制表符或反引号不成对（表格会把命令吃成 	ools 这种）：' + (($dirtyRow | Sort-Object -Unique) -join '、'))
+        }
         if ($bad.Count -gt 0) { Add-Result 'FAIL' ('铁律「谁保证」写错，只许 机器 / 机器+人 / 只能人守: ' + (($bad | Sort-Object -Unique) -join '、')) }
         if ($noGate.Count -gt 0) { Add-Result 'FAIL' ('标「机器」的铁律没指向具体判据脚本: ' + (($noGate | Sort-Object -Unique) -join '、')) }
-        if ($total -ge 20 -and $bad.Count -eq 0 -and $noGate.Count -eq 0) {
+        if ($declared -gt 0 -and $total -eq $declared -and $bad.Count -eq 0 -and $noGate.Count -eq 0 -and $dirtyRow.Count -eq 0 -and (($ids -join ',') -eq ($expectIds -join ','))) {
             Add-Result 'OK' ("规范铁律 {0} 条对账通过（机器 {1} / 机器+人 {2} / 只能人守 {3}）" -f $total, $cntMachine, $cntBoth, $cntHuman)
         }
     }
@@ -829,10 +848,12 @@ if ($null -eq $idxPath) {
         $ln2 = 0
         foreach ($l in (Get-Content -LiteralPath $sf.FullName -Encoding UTF8)) {
             $ln2++
-            if ($l -match 'Start-Sleep\s+-Seconds\s+(\d+)' -and [int]$Matches[1] -ge 2) {
+            if ($l -match 'Start-Sleep(?:\s+-Seconds)?\s+(\d+)' -and [int]$Matches[1] -ge 2) {
                 $sleepHit.Add(($sf.Name + ':' + $ln2))
             } elseif ($l -match 'Start-Sleep\s+-MilliSeconds\s+(\d+)' -and [int]$Matches[1] -ge 2000) {
                 $sleepHit.Add(($sf.Name + ':' + $ln2))
+            } elseif ($l -match 'Start-Sleep\s+-(Seconds|MilliSeconds)\s+\$') {
+                Add-Result 'WARN' ($sf.Name + ':' + $ln2 + ' 的 Start-Sleep 时长是变量，静态判不了，改用固定小值或直接触发一次')
             }
         }
     }
@@ -1074,7 +1095,7 @@ if ($null -eq $selfTest) {
     if ($miss.Count -gt 0) {
         Add-Result 'WARN' ('selftest-check.ps1 覆盖面不全，缺：' + ($miss -join '、') + '；判据改了但探针没跟上')
     } else {
-        Add-Result 'OK' '检测套件自检脚本在位，十类探针齐全'
+        Add-Result 'OK' '检测套件自检脚本在位，覆盖面关键词齐全'
     }
 }
 # 27) 产物留存（R31）

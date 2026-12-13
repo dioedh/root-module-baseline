@@ -23,6 +23,9 @@
 .\模块基线\tools\verify.ps1                  # 设备端验收结果
 .\tools\release-check.ps1 -Module .\modules\<id>   # 发布前对账
 .\模块基线\build.ps1                         # 打包，产物只进 dist\
+.\tools\run-3x.ps1 -Root .\modules\<id>      # 上传前三遍（R15）
+.\tools\selftest-check.ps1                   # 判据反向探针（R30）
+.\tools\verify-upload.ps1 -Url <链接> -File <zip>  # 上传后回读（R18）
 ```
 
 ## 两条线不通用

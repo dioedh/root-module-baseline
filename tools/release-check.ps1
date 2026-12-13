@@ -175,10 +175,10 @@ if (-not (Test-Path -LiteralPath $featPath)) {
 }
 
 # ---- 4. 发布用的包 ----
-# build.ps1 用 module.prop 里 version 的原值拼包名，带 v 的模块产物就是 <id>-v1.2.3.zip。
-# 所以两种形式都要认，否则带 v 的模块会被误判成"没有对应的包"。
+# build.ps1 统一产出 <id>-v<版本>.zip，与 check.ps1 第 27 段一致。
+# 不再认不带 v 的旧名字：旧名字现在会被 check 判 FAIL，这里再认它等于两套口径并存。
 $distDir = Join-Path $Module 'dist'
-$expectNames = @("$modId-$modVer.zip", "$modId-$bareVer.zip") | Select-Object -Unique
+$expectNames = @("$modId-v$bareVer.zip")
 $zips = @()
 if (Test-Path -LiteralPath $distDir) {
     $zips = @(Get-ChildItem -LiteralPath $distDir -Filter *.zip -File | Where-Object { $_.Name -notlike '*.sha256' })
