@@ -292,12 +292,29 @@ if (-not $hasMain) {
   # 双实例不报错：两个进程都活着，抢同一个端口/锁文件，现象是随机不可用。
   # 已出过：加速器 dnsfilter 两个实例相隔 5 秒启动，白名单从此不生效。
   # 同一命令行出现两次就是双实例；服务脚本与内核是不同命令行，不算重复。
-  $argLines = @($psOut | ForEach-Object { ($_ -replace '^\s*\d+\s+', '').Trim() } | Where-Object { $_ })
-  $dup = @($argLines | Group-Object | Where-Object { $_.Count -gt 1 })
-  if ($dup.Count -gt 0) {
-      Add-Row 'FAIL' '单实例' ("同一命令行有 " + $dup[0].Count + " 个进程：" + $dup[0].Name + "；双实例会抢端口/抢锁")
-  } elseif ($argLines.Count -gt 0) {
-      Add-Row 'PASS' '单实例' ("命令行无重复（" + $argLines.Count + " 个进程）")
+  # shell 服务脚本的主进程、main 子 shell、内存守护子进程命令行完全相同（argv 都是 service.sh），
+  # 只看"命令行重复"会把正常父子进程判成双实例（dns-filter 实测被误报成 3 个）。
+  # 真判据：两份进程互不为祖先才算独立实例。靠 PPID 链判。
+  $ppMap = @{}
+  foreach ($ln in @(Dev "ps -A -o PID,PPID 2>/dev/null")) {
+      $c = @(($ln -split '\s+') | Where-Object { $_ })
+      if ($c.Count -ge 2 -and $c[0] -match '^\d+$' -and $c[1] -match '^\d+$') { $ppMap[$c[0]] = $c[1] }
+  }
+  $procRows = @()
+  foreach ($ln in $psOut) {
+      $m = [regex]::Match($ln, '^\s*(\d+)\s+(.+)$')
+      if ($m.Success) { $procRows += [pscustomobject]@{ Pid = $m.Groups[1].Value; Cmd = $m.Groups[2].Value.Trim() } }
+  }
+  $dupReal = @()
+  foreach ($g in @($procRows | Group-Object -Property Cmd | Where-Object { $_.Count -gt 1 })) {
+      $pids = @($g.Group | ForEach-Object { $_.Pid })
+      $roots = @($pids | Where-Object { $pp = $ppMap[$_]; -not ($pp -and ($pids -contains $pp)) })
+      if ($roots.Count -gt 1) { $dupReal += [pscustomobject]@{ Cmd = $g.Name; Roots = $roots } }
+  }
+  if ($dupReal.Count -gt 0) {
+      Add-Row 'FAIL' '单实例' ("同一命令行有 " + $dupReal[0].Roots.Count + " 份独立实例（pid " + ($dupReal[0].Roots -join ',') + "）：" + $dupReal[0].Cmd + "；双实例会抢端口/抢锁")
+  } elseif ($procRows.Count -gt 0) {
+      Add-Row 'PASS' '单实例' ("无独立重复实例（" + $procRows.Count + " 个进程；同命令行的父子进程不算）")
   } else {
       Add-Row 'SKIP' '单实例' '没有命中进程，跳过'
   }
@@ -329,7 +346,18 @@ if (-not $hasMain) {
   if ($v6 -eq '1') {
       Add-Row 'PASS' 'IPv6' '设备已全局禁用 IPv6（disable_ipv6=1），不存在 v6 绕过分流'
   } elseif ($v6 -eq '0') {
-      Add-Row 'WARN' 'IPv6' '设备 IPv6 未禁用（disable_ipv6=0）：承载 DNS/代理的模块应显式接管或关闭 v6，否则 v6 流量绕过分流'
+      # 设备没全局关 v6，不代表模块没管：autoegress 用 ip6tables 直接丢 v6 出站，
+      # dns-filter 用 ip6tables nat 劫持 v6 的 53。模块自己接管了还报提示，
+      # 这条就会永远亮着，亮久了就没人看。
+      $v6Sh = ''
+      foreach ($f in @(Get-ChildItem -LiteralPath $Root -Recurse -Filter *.sh -File -ErrorAction SilentlyContinue)) {
+          $v6Sh += [IO.File]::ReadAllText($f.FullName) + "`n"
+      }
+      if ($v6Sh -match '(?i)ipv6|ip6tables|disable_ipv6|ENABLE_V6') {
+          Add-Row 'PASS' 'IPv6' '设备未全局禁用 IPv6（disable_ipv6=0），但模块脚本已接管 v6（ip6tables / 开关）'
+      } else {
+          Add-Row 'WARN' 'IPv6' '设备 IPv6 未禁用（disable_ipv6=0）：承载 DNS/代理的模块应显式接管或关闭 v6，否则 v6 流量绕过分流'
+      }
   } else {
       Add-Row 'SKIP' 'IPv6' '读不到 /proc/sys/net/ipv6/conf/all/disable_ipv6'
   }

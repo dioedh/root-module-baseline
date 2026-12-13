@@ -1031,8 +1031,8 @@ if (Test-Path -LiteralPath $propPath) {
 }
 $netPat = '(?i)iptables|ip6tables|ip\s+rule|ip\s+route|dnsmasq|mosdns|resolv\.conf|/proc/sys/net|sing-box|mihomo|clash'
 $carriesNet = [bool]($shAll -match $netPat)
-if ($shAll -match '(?i)ipv6') {
-    Add-Result 'OK' '脚本里有 IPv6 处理'
+if ($shAll -match '(?i)ipv6|ip6tables|disable_ipv6|ENABLE_V6|:\s*AAAA') {
+    Add-Result 'OK' '脚本里有 IPv6 处理（ipv6 / ip6tables / disable_ipv6 / ENABLE_V6 / AAAA）'
 } elseif ($spawns -and $carriesNet) {
     Add-Result 'WARN' '脚本里没有任何 IPv6 处理：承载 DNS/代理的模块应显式关闭或接管 v6，否则 v6 流量绕过分流'
 } elseif ($spawns) {
