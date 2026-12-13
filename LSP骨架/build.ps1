@@ -18,8 +18,8 @@ param(
     [switch]$Bump,
     [switch]$NoBump,
     [string]$Toolchain = 'D:\AndroidToolchain',
-    [string]$Adb       = 'C:\Users\83845\platform-tools\adb.exe',
-    [string]$Device    = '192.168.1.60:5555',
+    [string]$Adb       = '',
+    [string]$Device    = '',
     [string]$KsPass    = 'lspbaseline'
 )
 
@@ -208,5 +208,21 @@ $kb = [math]::Round((Get-Item $out).Length / 1KB, 1)
 Write-Output "构建完成: $out ($kb KB)"
 
 if ($Run) {
+    # 骨架不绑定某台机器：adb 与设备都在运行时解析，多设备必须显式 -Device，避免装错目标
+    if ([string]::IsNullOrWhiteSpace($Adb)) {
+        $cands = @(
+            (Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'),
+            'C:\Users\83845\platform-tools\adb.exe'
+        )
+        $Adb = $cands | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+        if (-not $Adb) { $c = Get-Command adb -ErrorAction SilentlyContinue; if ($c) { $Adb = $c.Source } }
+    }
+    if (-not $Adb -or -not (Test-Path -LiteralPath $Adb)) { throw '找不到 adb.exe，用 -Adb 指定路径' }
+    $online = @(& $Adb devices 2>&1 | ForEach-Object { if ("$_" -match '^(\S+)\s+device\s*$') { $Matches[1] } })
+    if ([string]::IsNullOrWhiteSpace($Device)) {
+        if ($online.Count -eq 1) { $Device = $online[0] }
+        elseif ($online.Count -eq 0) { throw '没有在线设备，先 adb connect' }
+        else { throw ("有多台设备，用 -Device 指定：" + ($online -join ', ')) }
+    } elseif ($online -notcontains $Device) { throw "设备 $Device 不在线：$($online -join ', ')" }
     & $Adb -s $Device install -r $out
 }

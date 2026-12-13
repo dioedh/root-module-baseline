@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 装机后运行时检测
-# suite: 23
+# suite: 24
 #
 # 用法:
 #   .\tools\verify.ps1                      # 读 module.prop 的 id，自动选唯一在线设备
@@ -114,8 +114,10 @@ $nowTxt = ((Dev 'date +%s') -join '').Trim()
 $now = 0
 if (-not [long]::TryParse($nowTxt, [ref]$now)) { throw "读不到设备时间：$nowTxt" }
 $upTxt = ((Dev 'cat /proc/uptime') -join ' ').Trim()
+if ([string]::IsNullOrWhiteSpace($upTxt)) { throw '读不到设备开机时长（/proc/uptime 为空），无法判断本次开机' }
 $upSec = 0.0
-[void][double]::TryParse((($upTxt -split '\s+') | Select-Object -First 1), [ref]$upSec)
+$upFirst = @($upTxt -split '\s+' | Where-Object { $_ }) | Select-Object -First 1
+[void][double]::TryParse([string]$upFirst, [ref]$upSec)
 $bootT = $now - [long]$upSec
 $uptimeH = [math]::Round($upSec / 3600.0, 1)
 
@@ -251,7 +253,7 @@ if (-not $hasMain -and -not $hasUpd) {
     foreach ($n in @('post-fs-data.sh', 'service.sh', 'boot-completed.sh')) {
         $pp = Join-Path $Root $n
         if (Test-Path -LiteralPath $pp) {
-            $tt = Get-Content -LiteralPath $pp -Raw
+            $tt = Get-Content -LiteralPath $pp -Raw -Encoding UTF8
             if ($tt -match '(pfd|svc|boot)\.start') { $traceMarked = $true }
         }
     }
@@ -548,7 +550,7 @@ if ($Save) {
     $distDir = Join-Path $Root 'dist'
     if (-not (Test-Path -LiteralPath $distDir)) { New-Item -ItemType Directory -Path $distDir -Force | Out-Null }
     $fp = Join-Path $distDir ('verify-{0}-{1}.json' -f $Id, (Get-Date -Format 'yyyyMMdd-HHmmss'))
-    $obj | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $fp -Encoding UTF8
+    [IO.File]::WriteAllText($fp, ($obj | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding($false)))
     Write-Output ('[留档] ' + $fp)
 }
 

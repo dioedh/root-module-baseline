@@ -1,5 +1,5 @@
 ﻿# LSP 骨架 · 装机后运行时检测
-# suite: 3
+# suite: 5
 #
 # 用法:
 #   .\tools\verify.ps1                      # 读 AndroidManifest 的 package，自动选唯一在线设备
@@ -46,7 +46,7 @@ $Root = (Resolve-Path -LiteralPath $Root).Path
 $manifestPath = Join-Path $Root 'AndroidManifest.xml'
 if (-not (Test-Path -LiteralPath $manifestPath)) { throw "找不到 $manifestPath，请在 LSP 骨架目录下运行" }
 
-$mf = Get-Content -LiteralPath $manifestPath -Raw
+$mf = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8
 if ($mf -notmatch '<manifest[^>]*\spackage\s*=\s*"([^"]+)"') { throw 'AndroidManifest.xml 里没有 package 属性' }
 $mfPkg = $Matches[1]
 if ([string]::IsNullOrWhiteSpace($Pkg)) { $Pkg = $mfPkg }
@@ -121,7 +121,6 @@ $hasCtl = (((Dev "test -x $lspctl && echo Y || echo N") -join '')).Trim() -eq 'Y
 $apiVersion = 0
 $daemon = $false
 $modsInstalled = 0
-$modsEnabled = 0
 if (-not $hasCtl) {
     Add-Row 'FAIL' '框架' "设备上没有 $lspctl：LSPosed 未安装，或安装路径不是 zygisk_lsposed"
 } else {
@@ -136,7 +135,7 @@ if (-not $hasCtl) {
             $daemon = [bool]$st.data.daemonRunning
             if ($st.data.apiVersion) { $apiVersion = [int]$st.data.apiVersion }
             if ($st.data.installedModules) { $modsInstalled = [int]$st.data.installedModules }
-            if ($st.data.enabledModuleStates) { $modsEnabled = [int]$st.data.enabledModuleStates }
+            # enabledModuleStates 在不同版本里是对象/数组，强转 int 会抛异常；本脚本也不消费它，不解析
         }
     } catch {
         Add-Row 'FAIL' '框架' "lspctl 输出无法解析：$js"
@@ -213,7 +212,7 @@ echo "LOGEND"
         Add-Row 'PASS' '日志' $brief.Trim()
         # 日志里按「名称|OK|说明」输出的行即验收记录，其余行只作证据
         foreach ($line in $logLines) {
-            if ($line -match '([^|\s]+)\|(OK|FAIL)\|([^|]*)$') {
+            if ($line -match '([^|]+?)\s*\|\s*(OK|FAIL)\s*\|\s*([^|]*)$') {
                 $probeItems += [pscustomobject]@{ Name = $Matches[1]; Good = ($Matches[2] -eq 'OK'); Msg = $Matches[3].Trim() }
             }
         }
@@ -344,7 +343,7 @@ if ($Save) {
     $distDir = Join-Path $Root 'dist'
     if (-not (Test-Path -LiteralPath $distDir)) { New-Item -ItemType Directory -Path $distDir -Force | Out-Null }
     $fp = Join-Path $distDir ('verify-{0}-{1}.json' -f $Pkg, (Get-Date -Format 'yyyyMMdd-HHmmss'))
-    $obj | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $fp -Encoding UTF8
+    [IO.File]::WriteAllText($fp, ($obj | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding($false)))
     Write-Output ('[留档] ' + $fp)
 }
 

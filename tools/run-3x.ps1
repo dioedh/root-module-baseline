@@ -29,12 +29,14 @@ for ($i = 1; $i -le $Runs; $i++) {
     $c = Get-Counts $out
     if ($null -eq $c) { $c = [pscustomobject]@{ Fail = -1; Warn = -1 } }
     $vFail = 0
+    $vState = if ($NoVerify) { '跳过' } elseif (-not (Test-Path -LiteralPath $verify)) { '无 verify.ps1，跳过' } else { '' }
     if (-not $NoVerify -and (Test-Path -LiteralPath $verify)) {
         & $psExe -NoProfile -File $verify -Root $Root -Json 2>&1 | Out-Null
         if ($LASTEXITCODE -ne 0) { $vFail = 1 }
     }
     $report.Add([pscustomobject]@{ 第几遍 = $i; 静态失败 = $c.Fail; 静态警告 = $c.Warn; 动态失败 = $vFail })
-    Write-Output ("  第 {0} 遍：静态 {1} 失败 / {2} 警告，动态 {3}" -f $i, $c.Fail, $c.Warn, $(if ($NoVerify) { '跳过' } elseif ($vFail -eq 0) { '通过' } else { '失败' }))
+    if (-not $vState) { $vState = if ($vFail -eq 0) { '通过' } else { '失败' } }
+    Write-Output ("  第 {0} 遍：静态 {1} 失败 / {2} 警告，动态 {3}" -f $i, $c.Fail, $c.Warn, $vState)
 }
 
 $first = $report[0]

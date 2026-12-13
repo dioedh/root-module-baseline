@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 23
+# suite: 24
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -259,16 +259,17 @@ $scan = Get-ChildItem -LiteralPath $Root -Recurse -File |
     Where-Object { $_.Extension -in @('.sh', '.prop') -or $_.Name -in @('update-binary','updater-script') } |
     Where-Object { $_.FullName -notlike '*\dist\*' -and $_.FullName -notlike '*\tools\*' }
 
+$encIssues = 0
 foreach ($f in $scan) {
     $b = [IO.File]::ReadAllBytes($f.FullName)
     $crlf = 0
     for ($i = 1; $i -lt $b.Length; $i++) { if ($b[$i] -eq 10 -and $b[$i-1] -eq 13) { $crlf++ } }
     $bom = ($b.Length -ge 3 -and $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF)
     $rel = $f.FullName.Substring($Root.Length + 1)
-    if ($crlf -gt 0) { Add-Result 'FAIL' "CRLF 换行会导致 shell 执行失败: $rel ($crlf 处)" }
-    if ($bom) { Add-Result 'FAIL' "文件带 UTF-8 BOM，shell 会报错: $rel" }
+    if ($crlf -gt 0) { $encIssues++; Add-Result 'FAIL' "CRLF 换行会导致 shell 执行失败: $rel ($crlf 处)" }
+    if ($bom) { $encIssues++; Add-Result 'FAIL' "文件带 UTF-8 BOM，shell 会报错: $rel" }
 }
-if ($script:fail -eq 0) { Add-Result 'OK' '换行符与 BOM 检查通过（全部 LF、无 BOM）' }
+if ($encIssues -eq 0) { Add-Result 'OK' '换行符与 BOM 检查通过（全部 LF、无 BOM）' }
 
 # 8) 测试/调试/热更脚本不该进包
 #    模块包会被 Magisk 整体落到设备上，包内每个 .sh 都是"会在手机上执行"的代码。
@@ -713,7 +714,7 @@ if ($null -eq $specPath) {
             Add-Result 'FAIL' ('铁律编号不连续或有多余行：表里 ' + $total + ' 行，编号 ' + (($ids | Select-Object -First 3) -join '/') + ' … ' + (($ids | Select-Object -Last 2) -join '/'))
         }
         if ($dirtyRow.Count -gt 0) {
-            Add-Result 'FAIL' ('铁律行有制表符或反引号不成对（表格会把命令吃成 	ools 这种）：' + (($dirtyRow | Sort-Object -Unique) -join '、'))
+            Add-Result 'FAIL' ('铁律行有制表符或反引号不成对（表格会把命令吃成 <TAB>ools 这种）：' + (($dirtyRow | Sort-Object -Unique) -join '、'))
         }
         if ($bad.Count -gt 0) { Add-Result 'FAIL' ('铁律「谁保证」写错，只许 机器 / 机器+人 / 只能人守: ' + (($bad | Sort-Object -Unique) -join '、')) }
         if ($noGate.Count -gt 0) { Add-Result 'FAIL' ('标「机器」的铁律没指向具体判据脚本: ' + (($noGate | Sort-Object -Unique) -join '、')) }
@@ -848,7 +849,7 @@ if ($null -eq $idxPath) {
         $ln2 = 0
         foreach ($l in (Get-Content -LiteralPath $sf.FullName -Encoding UTF8)) {
             $ln2++
-            if ($l -match 'Start-Sleep(?:\s+-Seconds)?\s+(\d+)' -and [int]$Matches[1] -ge 2) {
+            if ($l -match 'Start-Sleep(?:\s+-Seconds|\s+-s)?\s+(\d+)' -and [int]$Matches[1] -ge 2) {
                 $sleepHit.Add(($sf.Name + ':' + $ln2))
             } elseif ($l -match 'Start-Sleep\s+-MilliSeconds\s+(\d+)' -and [int]$Matches[1] -ge 2000) {
                 $sleepHit.Add(($sf.Name + ':' + $ln2))
@@ -879,7 +880,12 @@ if ($null -eq $idxPath) {
         } elseif ($myN -gt $skN) {
             Add-Result 'WARN' ("检测套件比骨架还新（模块 $myN / 骨架 $skN）：该把改动回抬骨架了")
         } else {
-            Add-Result 'OK' "检测套件与骨架同步（$myN）"
+            $sameHash = (Get-FileHash -LiteralPath $skCheck -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $myCheck -Algorithm SHA256).Hash
+            if ($sameHash) {
+                Add-Result 'OK' "检测套件与骨架同步（$myN，内容一致）"
+            } else {
+                Add-Result 'WARN' "套件号相同（$myN），但 check.ps1 内容与骨架不同：模块那份被改过，新判据没进来；用 tools\sync-to-module.ps1 覆盖，私有判据放 check.local.ps1"
+            }
         }
     }
 
@@ -1012,7 +1018,7 @@ if (-not $shExe) {
 #     ① 派生常驻进程（nohup / setsid / 后台 &）的模块必须有二选一：
 #        目录锁（mkdir 抢锁 / flock）或 argv 身份校验（读 /proc/<pid>/cmdline 比对）；二者皆无判 FAIL。
 #     ② 派生了常驻进程但没有内存看护（VmRSS / RSS）判 WARN：不会立刻坏，但会慢慢拖死设备。
-$spawnPat = 'nohup\s|setsid\s|start-stop-daemon|&\s*$'
+$spawnPat = '(?m)nohup\s|setsid\s|start-stop-daemon|&\s*$'
 $lockPat = 'mkdir\s+[^\n]*lock|flock|exec\s+9>|set\s+-C|lockd'
 $identPat = '/proc/[^\n]*cmdline|is_guard|\bargv\b'
 $rssPat = 'VmRSS|RSS|rss'
@@ -1066,7 +1072,7 @@ if (-not (Test-Path -LiteralPath $uni)) {
     Add-Result 'FAIL' '缺少 uninstall.sh：/data/adb/<id>/ 下的运行数据卸载后不会被清理，会一直留在设备上'
 } else {
     $ut = [IO.File]::ReadAllText($uni)
-    if ($ut -match 'rm\s+-rf\s+[^\n]*/data/adb/|\$DATA|MODPATH') {
+    if ($ut -match '(?m)^\s*(?!#)[^\n]*\brm\s+-rf?\s+[^\n]*(?:/data/adb/(?!modules\b)|\$(?:DATA|DATA_DIR|MOD_DATA)\b)') {
         Add-Result 'OK' 'uninstall.sh 会清理运行数据（/data/adb/ 下的模块数据目录）'
     } else {
         Add-Result 'WARN' 'uninstall.sh 里没看到清 /data/adb/ 下模块数据的语句：确认卸载后运行数据是否残留'

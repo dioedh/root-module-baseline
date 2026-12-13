@@ -73,6 +73,14 @@ $probes = @(
             param($mod)
             New-Item -ItemType Directory -Force -Path (Join-Path $mod 'tools') > $null
             Set-Content -LiteralPath (Join-Path $mod 'tools\probe_sleep_pos.ps1') -Value 'Start-Sleep 8' -Encoding utf8
+        } },
+    @{ Name = '后台派生单实例'; Expect = '双实例'; Setup = {
+            param($mod)
+            Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'sleep 30 &' -Encoding utf8
+        } },
+    @{ Name = '卸载不清数据'; Expect = '没看到清'; Setup = {
+            param($mod)
+            Set-Content -LiteralPath (Join-Path $mod 'uninstall.sh') -Value '#!/system/bin/sh\necho bye' -Encoding utf8
         } }
 )
 

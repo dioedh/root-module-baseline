@@ -152,7 +152,7 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
     if ($lines[$i] -match '__MB_UPD__') { $updIdx = $i }
 }
 $installLog = if ($markIdx -ge 0) { $lines[0..($markIdx - 1)] } else { $lines }
-$propMain = if ($markIdx -ge 0 -and $updIdx -gt $markIdx) { $lines[($markIdx + 1)..($updIdx - 1)] }
+$propMain = if ($markIdx -ge 0 -and $updIdx -gt ($markIdx + 1)) { $lines[($markIdx + 1)..($updIdx - 1)] }
             elseif ($markIdx -ge 0) { $lines[($markIdx + 1)..($lines.Count - 1)] } else { @() }
 $propUpd = if ($updIdx -ge 0) { $lines[($updIdx + 1)..($lines.Count - 1)] } else { @() }
 
@@ -191,7 +191,7 @@ if ($Activate) {
         $act = "set -e; " +
                "if [ -d $updDir ]; then rm -rf $modDir; mv $updDir $modDir; fi; " +
                "rm -f $modDir/update; " +
-               "cd $modDir; if [ -f $modDir/service.sh ]; then (setsid sh $modDir/service.sh >/dev/null 2>&1 &); fi; " +
+               "cd $modDir; if [ -f $modDir/service.sh ]; then ( if command -v setsid >/dev/null 2>&1; then setsid sh $modDir/service.sh >/dev/null 2>&1 & else nohup sh $modDir/service.sh >/dev/null 2>&1 & fi ); fi; " +
                "echo ACTIVATED"
         $ao = Dev $act
         $tAct.Stop()

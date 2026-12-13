@@ -1,5 +1,5 @@
 ﻿# LSP骨架 静态一致性检查
-# suite: 3
+# suite: 5
 #   只查"改包名漏改一处导致框架静默不加载"这类问题，不编译。
 #   构建时自动跑，也可以单独跑：.\tools\check.ps1
 param([string]$Root = (Split-Path $PSScriptRoot -Parent))
@@ -59,10 +59,12 @@ foreach ($e in $entries) {
     if ($text -notmatch 'public\s+class') {
         $fail.Add("$rel 的 $simpleName 不是 public，框架无法实例化")
     }
-    # 显式构造必须是 public 无参；不写构造则用默认的，视为通过
-    if ($text -match '\bprivate\s+' + [regex]::Escape($simpleName) + '\s*\(' -or
-        $text -match '\bprotected\s+' + [regex]::Escape($simpleName) + '\s*\(') {
-        $fail.Add("$rel 的构造器不是 public，框架反射实例化会失败")
+    # 显式构造必须是 public 无参；不写构造则用默认的（与类同权限），视为通过。
+    # 包级私有（不写修饰符）同样会让反射实例化失败，必须一起拦。
+    $ctorRx = '(?m)^\s*(?:public\s+)?' + [regex]::Escape($simpleName) + '\s*\('
+    $ctorPublicRx = '(?m)^\s*public\s+' + [regex]::Escape($simpleName) + '\s*\('
+    if ($text -match $ctorRx -and $text -notmatch $ctorPublicRx) {
+        $fail.Add("$rel 的构造器不是 public（包级私有/private/protected 都不行），框架反射实例化会失败")
     }
     # lambda 检测：先剔字符串字面量、再剔注释，两者都可能合法地出现 "->"
     # 顺序不能反：字符串里可能有 "/*"，注释里可能有引号
@@ -221,6 +223,33 @@ if (Test-Path -LiteralPath $maniVer) {
         }
     } else {
         $fail.Add('AndroidManifest.xml 没有 versionCode，无法判断版本新旧')
+    }
+}
+
+# ---------- 7. 检测套件不许落后于骨架 ----------
+#     模块里那份 check.ps1 是骨架的副本。骨架加了判据而模块没同步，新判据对这个模块
+#     就等于不存在，而且检查照样全绿。号码相同但内容被改过，同样是"看着同步了"。
+$d7 = Get-Item -LiteralPath $Root
+$skelCheck7 = $null
+for ($i7 = 0; $i7 -lt 4 -and $null -ne $d7; $i7++) {
+    $cand7 = Join-Path $d7.FullName 'LSP骨架\tools\check.ps1'
+    if (Test-Path -LiteralPath $cand7) { $skelCheck7 = $cand7; break }
+    $d7 = $d7.Parent
+}
+$selfCheck7 = Join-Path $PSScriptRoot 'check.ps1'
+if ($skelCheck7 -and ((Resolve-Path -LiteralPath $skelCheck7).Path -ne (Resolve-Path -LiteralPath $selfCheck7).Path)) {
+    $rx7 = '^# suite:\s*(\d+)'
+    $nSkel = 0; $nSelf = 0
+    $m7 = Select-String -LiteralPath $skelCheck7 -Pattern $rx7 | Select-Object -First 1
+    if ($m7) { $nSkel = [int]$m7.Matches[0].Groups[1].Value }
+    $m8 = Select-String -LiteralPath $selfCheck7 -Pattern $rx7 | Select-Object -First 1
+    if ($m8) { $nSelf = [int]$m8.Matches[0].Groups[1].Value }
+    if ($nSelf -lt $nSkel) {
+        $warn.Add("检测套件落后于 LSP骨架（模块 $nSelf / 骨架 $nSkel）：新判据没进这个模块，用骨架 tools\check.ps1 覆盖")
+    } elseif ($nSelf -gt $nSkel) {
+        $warn.Add("检测套件比 LSP骨架 还新（模块 $nSelf / 骨架 $nSkel）：该把改动回抬骨架")
+    } elseif ((Get-FileHash -LiteralPath $selfCheck7 -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $skelCheck7 -Algorithm SHA256).Hash) {
+        $warn.Add("套件号相同（$nSelf），但 check.ps1 内容与 LSP骨架 不同：私有判据应放 tools\check.local.ps1")
     }
 }
 
