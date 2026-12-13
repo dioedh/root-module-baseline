@@ -151,6 +151,22 @@ $shaFile = "$zipPath.sha256"
 [IO.File]::WriteAllText($shaFile, "$sha  $([IO.Path]::GetFileName($zipPath))`n",
     (New-Object System.Text.UTF8Encoding($false)))
 
+# ---- 5.5 产物留存：dist 只留最近 5 个版本（R31）----
+# 每打一次包攒一个，实测单模块能攒到 54 个 1.8 GB。留 5 个够回滚，再多只占盘。
+# 排序看版本号，不看时间；版本号解析不出来的包不动它。
+$distDir = Split-Path -Parent $zipPath
+$zips = @(Get-ChildItem -LiteralPath $distDir -Filter *.zip -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -match '-v?(\d+\.\d+\.\d+)\.zip$' })
+if ($zips.Count -gt 5) {
+    $sorted = @($zips | Sort-Object { [version](([regex]::Match($_.Name, '-v?(\d+\.\d+\.\d+)\.zip$')).Groups[1].Value) })
+    $old = @($sorted[0..($sorted.Count - 6)])
+    foreach ($o in $old) {
+        Remove-Item -LiteralPath $o.FullName -Force
+        Remove-Item -LiteralPath ($o.FullName + '.sha256') -Force -ErrorAction SilentlyContinue
+    }
+    Write-Output ("[留存] 清掉 " + $old.Count + " 个旧包，dist 保留最近 5 个版本")
+}
+
 Write-Output ""
 Write-Output "[完成] $zipPath"
 Write-Output "[内容] $count 个文件, $kb KB, 版本 $ver (versionCode $code)"
