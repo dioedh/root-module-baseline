@@ -156,9 +156,9 @@ $shaFile = "$zipPath.sha256"
 # 排序看版本号，不看时间；版本号解析不出来的包不动它。
 $distDir = Split-Path -Parent $zipPath
 $zips = @(Get-ChildItem -LiteralPath $distDir -Filter *.zip -File -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -match '-v?(\d+\.\d+\.\d+)\.zip$' })
+    Where-Object { $_.Name -match '-v(\d+\.\d+\.\d+)\.zip$' })
 if ($zips.Count -gt 5) {
-    $sorted = @($zips | Sort-Object { [version](([regex]::Match($_.Name, '-v?(\d+\.\d+\.\d+)\.zip$')).Groups[1].Value) })
+    $sorted = @($zips | Sort-Object { [version](([regex]::Match($_.Name, '-v(\d+\.\d+\.\d+)\.zip$')).Groups[1].Value) })
     $old = @($sorted[0..($sorted.Count - 6)])
     foreach ($o in $old) {
         Remove-Item -LiteralPath $o.FullName -Force

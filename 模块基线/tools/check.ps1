@@ -1084,14 +1084,21 @@ if ($null -eq $selfTest) {
 $distDir2 = Join-Path $Root 'dist'
 if (Test-Path -LiteralPath $distDir2) {
     $zips2 = @(Get-ChildItem -LiteralPath $distDir2 -Filter *.zip -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -match '-v?(\d+\.\d+\.\d+)\.zip$' })
+        Where-Object { $_.Name -match '-v(\d+\.\d+\.\d+)\.zip$' })
     if ($zips2.Count -gt 5) {
-        $sorted2 = @($zips2 | Sort-Object { [version](([regex]::Match($_.Name, '-v?(\d+\.\d+\.\d+)\.zip$')).Groups[1].Value) })
+        $sorted2 = @($zips2 | Sort-Object { [version](([regex]::Match($_.Name, '-v(\d+\.\d+\.\d+)\.zip$')).Groups[1].Value) })
         $keep2 = @($sorted2[($sorted2.Count - 5)..($sorted2.Count - 1)])
         $over2 = @($sorted2 | Where-Object { $keep2 -notcontains $_ })
         Add-Result 'FAIL' ("dist 只留最近 5 个版本，多出 " + $over2.Count + " 个：" + (($over2 | Select-Object -First 6 | ForEach-Object { $_.Name }) -join '、') + "；删掉旧的，或跑一次 build.ps1 让它自动清")
     } else {
         Add-Result 'OK' ("dist 产物 " + $zips2.Count + " 个，未超 5 个版本")
+    }
+    # 认不出命名的包既不进留存排序、也数不进 5 个里：留着就会一辈子藏在规则外。
+    # 这里一律点名，逼人改名或删掉，不设兼容分支。
+    $odd2 = @(Get-ChildItem -LiteralPath $distDir2 -Filter *.zip -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -notmatch '-v\d+\.\d+\.\d+\.zip$' })
+    if ($odd2.Count -gt 0) {
+        Add-Result 'FAIL' ("dist 里有认不出命名的 zip：" + (($odd2 | Select-Object -First 6 | ForEach-Object { $_.Name }) -join '、') + "；改成 <id>-v<主>.<次>.<修>.zip 或删掉")
     }
 }
 
