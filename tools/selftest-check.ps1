@@ -1,0 +1,90 @@
+﻿# 检测套件自检（反向探针）
+# 用法: .\tools\selftest-check.ps1 [-Keep] [-Only <探针名>]
+# 原理：把骨架复制到临时目录，逐个埋一个已知缺陷，跑 check.ps1，看它有没有点名。
+# 判据改了却没跟上，这里会红；探针没红，说明判据已经失效。
+param(
+    [string]$Check = '',
+    [switch]$Keep,
+    [string]$Only = ''
+)
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($Check)) { $Check = Join-Path $repo '模块基线\tools\check.ps1' }
+if (-not (Test-Path -LiteralPath $Check)) { throw "找不到 check.ps1：$Check" }
+
+$psExe = (Get-Process -Id $PID).Path
+$skel = Join-Path $repo '模块基线'
+$specs = @('大纲.md', '发布规范.md', 'CHANGELOG.md', 'README.md', 'AGENTS.md', '执行者约束.md')
+
+# 每个探针：名字（必须含判据关键词，第 26 段按这些词查覆盖）、埋法、期望被点名的文本
+$probes = @(
+    @{ Name = '零引用文件'; Expect = '零引用文件'; Setup = {
+            param($mod)
+            New-Item -ItemType Directory -Force -Path (Join-Path $mod 'tools') > $null
+            Set-Content -LiteralPath (Join-Path $mod 'tools\orphan_probe.sh') -Value '#!/system/bin/sh' -Encoding utf8
+        } },
+    @{ Name = 'shell 语法'; Expect = 'shell 语法错误'; Setup = {
+            param($mod)
+            Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'if [ 1 -eq 1 ; then' -Encoding utf8
+        } },
+    @{ Name = '单实例与 IPv6'; Expect = '双实例'; Setup = {
+            param($mod)
+            Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'nohup sleep 60 >/dev/null 2>&1 &' -Encoding utf8
+        } },
+    @{ Name = '卸载残留'; Expect = '缺少 uninstall.sh'; Setup = {
+            param($mod)
+            Remove-Item -LiteralPath (Join-Path $mod 'uninstall.sh') -Force
+        } },
+    @{ Name = '套层目录'; Expect = '同名目录套'; Setup = {
+            param($mod)
+            New-Item -ItemType Directory -Force -Path (Join-Path $mod 'common\common') > $null
+            Set-Content -LiteralPath (Join-Path $mod 'common\common\placeholder') -Value '' -Encoding utf8
+        } },
+    @{ Name = '.tmp_ 临时产物'; Expect = '不属于仓库'; Setup = {
+            param($mod)
+            Set-Content -LiteralPath (Join-Path $mod '.tmp_probe') -Value 'x' -Encoding utf8
+        } },
+    @{ Name = '逆序变更记录'; Expect = '倒序'; Setup = {
+            param($mod, $repoDir)
+            $cl = Join-Path $repoDir 'CHANGELOG.md'
+            if (Test-Path -LiteralPath $cl) {
+                $cur = [IO.File]::ReadAllText($cl)
+                [IO.File]::WriteAllText($cl, "## 2020-01-01`n`n- 探针塞进来的旧条目`n`n" + $cur, (New-Object Text.UTF8Encoding($false)))
+            }
+        } },
+    @{ Name = 'Start-Sleep 空等'; Expect = '空等'; Setup = {
+            param($mod)
+            Set-Content -LiteralPath (Join-Path $mod 'tools\probe_sleep.ps1') -Value 'Start-Sleep -Seconds 8' -Encoding utf8
+        } }
+)
+
+$res = New-Object System.Collections.Generic.List[object]
+$n = 0
+foreach ($p in $probes) {
+    if ($Only -and $p.Name -ne $Only) { continue }
+    $n++
+    $tmp = Join-Path $env:TEMP ("skel-selftest-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Force -Path $tmp > $null
+    try {
+        Copy-Item -LiteralPath $skel -Destination (Join-Path $tmp '模块基线') -Recurse -Force
+        # ⑤ 只在真正的 git 仓库里生效：临时目录必须 git init，否则探针永远漏检
+        & git -C $tmp init -q 2>$null
+        foreach ($s in $specs) {
+            $src = Join-Path $repo $s
+            if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $tmp $s) -Force }
+        }
+        $modDir = Join-Path $tmp '模块基线'
+        # 有的探针要动仓库级文件（变更记录），有的要动模块目录，两个参数都传
+        & $p.Setup $modDir $tmp
+        $out = (& $psExe -NoProfile -File $Check -Root $modDir 2>&1) -join "`n"
+        $hit = $out -match [regex]::Escape($p.Expect)
+        $res.Add([pscustomobject]@{ 探针 = $p.Name; 结果 = $(if ($hit) { '命中' } else { '漏检' }); 期望 = $p.Expect })
+    } finally {
+        if (-not $Keep) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+$res | ForEach-Object { Write-Output ("  [{0}] {1}  期望命中: {2}" -f $_.结果, $_.探针, $_.期望) }
+$miss = @($res | Where-Object { $_.结果 -ne '命中' })
+Write-Output ("--- 自检结束: {0} 个探针, {1} 个漏检 ---" -f $res.Count, $miss.Count)
+if ($miss.Count -gt 0) { exit 1 } else { exit 0 }

@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 装机后运行时检测
-# suite: 20
+# suite: 21
 #
 # 用法:
 #   .\tools\verify.ps1                      # 读 module.prop 的 id，自动选唯一在线设备
@@ -36,7 +36,8 @@ param(
     [string]$Device = '',
     [switch]$NoProbe,
     [switch]$Json,
-    [switch]$Save
+    [switch]$Save,
+    [int]$RssLimitMB = 512
 )
 
 $ErrorActionPreference = 'Stop'
@@ -287,6 +288,51 @@ if (-not $hasMain) {
     Add-Row 'SKIP' '进程' "没找到命令行或名字含 $Id 的进程（仅作参考：daemon 改名或只在启动期短暂存在，属正常）"
 }
 
+  # ---- 5.5 单实例、内存、IPv6 ----
+  # 双实例不报错：两个进程都活着，抢同一个端口/锁文件，现象是随机不可用。
+  # 已出过：加速器 dnsfilter 两个实例相隔 5 秒启动，白名单从此不生效。
+  # 同一命令行出现两次就是双实例；服务脚本与内核是不同命令行，不算重复。
+  $argLines = @($psOut | ForEach-Object { ($_ -replace '^\s*\d+\s+', '').Trim() } | Where-Object { $_ })
+  $dup = @($argLines | Group-Object | Where-Object { $_.Count -gt 1 })
+  if ($dup.Count -gt 0) {
+      Add-Row 'FAIL' '单实例' ("同一命令行有 " + $dup[0].Count + " 个进程：" + $dup[0].Name + "；双实例会抢端口/抢锁")
+  } elseif ($argLines.Count -gt 0) {
+      Add-Row 'PASS' '单实例' ("命令行无重复（" + $argLines.Count + " 个进程）")
+  } else {
+      Add-Row 'SKIP' '单实例' '没有命中进程，跳过'
+  }
+
+  # 内存：VmRSS 是进程真实占用。上限默认 512 MB，-RssLimitMB 可调。
+  # mosdns 曾涨到 7.45 GB 把设备拖到 swap 打满、adb 反复掉线，属必须拦的一类。
+  $rssRows = @()
+  foreach ($ln in $psOut) {
+      $p1 = ($ln -split '\s+')[0]
+      if ($p1 -match '^\d+$') {
+          $rssTxt = ((Dev "awk '/^VmRSS/{print `$2}' /proc/$p1/status 2>/dev/null") -join '').Trim()
+          if ($rssTxt -match '^\d+$') { $rssRows += [pscustomobject]@{ Pid = $p1; KB = [int]$rssTxt } }
+      }
+  }
+  if ($rssRows.Count -gt 0) {
+      $sumKB = ($rssRows | Measure-Object -Property KB -Sum).Sum
+      $mb = [math]::Round($sumKB / 1024.0, 1)
+      if ($mb -gt $RssLimitMB) {
+          Add-Row 'FAIL' '内存' ("常驻进程合计 $mb MB，超过上限 $RssLimitMB MB（" + (($rssRows | ForEach-Object { 'pid ' + $_.Pid + ' ' + [math]::Round($_.KB / 1024.0, 1) + ' MB' }) -join ' / ') + "）")
+      } else {
+          Add-Row 'PASS' '内存' ("常驻进程合计 $mb MB，上限 $RssLimitMB MB")
+      }
+  } else {
+      Add-Row 'SKIP' '内存' '取不到 VmRSS（进程已退出或 /proc 不可读）'
+  }
+
+  # IPv6：设备没关 v6 时，DNS/代理类模块很容易被 v6 绕过（部分站点能开、部分打不开）
+  $v6 = ((Dev 'cat /proc/sys/net/ipv6/conf/all/disable_ipv6 2>/dev/null') -join '').Trim()
+  if ($v6 -eq '1') {
+      Add-Row 'PASS' 'IPv6' '设备已全局禁用 IPv6（disable_ipv6=1），不存在 v6 绕过分流'
+  } elseif ($v6 -eq '0') {
+      Add-Row 'WARN' 'IPv6' '设备 IPv6 未禁用（disable_ipv6=0）：承载 DNS/代理的模块应显式接管或关闭 v6，否则 v6 流量绕过分流'
+  } else {
+      Add-Row 'SKIP' 'IPv6' '读不到 /proc/sys/net/ipv6/conf/all/disable_ipv6'
+  }
 # ---- 6. 功能探针 ----
 # 结果协议：模块根目录的 verify.sh 每行输出 名称|OK|说明 或 名称|FAIL|说明，退出码 0 表示全通过。
 # 骨架只认这个格式，不关心检查了什么内容——通用性靠协议，不靠预设模块类型。
@@ -295,7 +341,7 @@ $probe = Join-Path $Root 'verify.sh'
 # 功能段跑两遍的场景：模块内核重载或重启（failopen 交接、热激活、内核自愈）时
 # 会有约十秒的出站空窗，这期间功能项成片返回 000/超时。第一次就判 FAIL 等于把
 # 环境抖动记成模块缺陷，也会让发布检测在"刚装完立刻验"时稳定假红。
-# 所以 FAIL 后等 8 秒复测一次，两次都失败才算失败；复测转绿时首轮原因照写进说明。
+# 所以 FAIL 后触发一次模块入口，再复测一次；模块自己的 verify.sh 负责等自身内核就绪。
 function Invoke-ProbeOnce {
     param([string]$Local, [string]$Remote)
     & $Adb -s $Device push $Local $Remote 2>&1 | Out-Null

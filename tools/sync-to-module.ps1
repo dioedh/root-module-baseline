@@ -116,7 +116,12 @@ foreach ($rel in $Files) {
     }
     $after = Get-Suite $dst
     $suiteTxt = if ($before -and $after -and $before -ne $after) { "$before→$after" } elseif ($after) { $after } else { '' }
-    $same = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash
+    # 目标不存在是合法状态：DryRun 从不写文件，模块也可能本来就没这份套件。
+    # 直接 Get-FileHash 不存在的路径会抛异常，把整个同步流程打断。
+    $same = $false
+    if (Test-Path -LiteralPath $dst -PathType Leaf) {
+        $same = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash
+    }
     Say 'OK' ("$rel  套件 $suiteTxt  字节 $srcLen  与骨架一致=$same" + $(if ($DryRun) { '（未写入）' } else { '' }))
     $rows += [pscustomobject]@{ 文件 = $rel; 状态 = '已同步'; 套件 = $suiteTxt; 字节 = $srcLen }
 }

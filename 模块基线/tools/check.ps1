@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 20
+# suite: 21
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -293,6 +293,14 @@ foreach ($f in $rootFiles) {
             Add-Result 'WARN' "构建/测试脚本留在模块根目录: $($f.Name)，确认它不会被发布"
         }
     }
+}
+# 子目录同样要扫：tools\ 不进包，但仓库里留着诊断/调试脚本一样是垃圾。
+# 根目录按白名单放过生命周期脚本，子目录里没有生命周期脚本一说，命中即报。
+$subBad = @(Get-ChildItem -LiteralPath $Root -Recurse -File -Filter *.sh -ErrorAction SilentlyContinue |
+    Where-Object { $_.DirectoryName -ne $Root -and $_.FullName -notmatch '\\dist\\' -and $_.Name -match $badScriptName })
+foreach ($f in $subBad) {
+    $sec8++
+    Add-Result 'FAIL' ("子目录里有测试/调试脚本: " + $f.FullName.Substring($Root.Length + 1) + "；仓库只放仓库内容，删掉或移出仓库")
 }
 if ($sec8 -eq 0) { Add-Result 'OK' '模块根目录无测试/调试/热更脚本残留' }
 
@@ -886,7 +894,190 @@ if ($null -eq $idxPath) {
         }
     }
 }
-# 22) 输出
+# 22) 零引用与死代码（R26）
+#     死在仓库里的东西比死代码更贵：它不进包，永远不会报错，只会一直骗人。
+#     已出过的事：tools\diag_net.sh ~ diag_net5.sh 五个诊断脚本零引用；
+#     guard.sh 的 core_port_ok 被 core_alive 取代后仍留在代码里；
+#     common\functions.sh 的 prop_process 是 Magisk 模板遗留；dns-filter 的 stop_mosdns 无人调用。
+#     ① 文件级：生命周期入口与套件入口之外，.sh/.ps1 在全模块（.sh/.ps1/.md/.json/.prop/.txt）
+#        出现 0 次即 FAIL。tools\ 不因"不进包"而豁免——仓库只放仓库内容。
+#     ② 函数级：`name() {` 有定义、全模块只有定义处一次命中即 WARN
+#        （shell 可以 eval / source / 变量拼名，静态判死会误伤，所以不判 FAIL）。
+$lifecycleNames = @('service.sh', 'post-fs-data.sh', 'boot-completed.sh', 'customize.sh', 'uninstall.sh', 'action.sh', 'verify.sh', 'build.ps1', 'check.ps1', 'check.local.ps1')
+# 手动入口：靠人敲的脚本没有调用点，按名字登记，否则会被误判成死代码。
+# 只许登记人直接执行的工具，业务逻辑脚本不许往这里加。
+$manualEntry = @('install.ps1', 'deploy.ps1', 'mark-uploaded.ps1', 'release-check.ps1', 'run-3x.ps1', 'selftest-check.ps1', 'sync-to-module.ps1', 'verify-upload.ps1')
+$lifecycleNames = @($lifecycleNames + $manualEntry)
+$codeFiles = @(Get-ChildItem -LiteralPath $Root -Recurse -File -Include *.sh,*.ps1 -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -notmatch '\\dist\\|\\\.git\\' })
+$textFiles = @(Get-ChildItem -LiteralPath $Root -Recurse -File -Include *.sh,*.ps1,*.md,*.json,*.prop,*.txt -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -notmatch '\\dist\\|\\\.git\\' })
+$corpus = @{}
+foreach ($f in $textFiles) { $corpus[$f.FullName] = [IO.File]::ReadAllText($f.FullName) }
+$deadFiles = 0
+foreach ($f in $codeFiles) {
+    if ($lifecycleNames -contains $f.Name) { continue }
+    $hit = 0
+    foreach ($k in $corpus.Keys) {
+        if ($k -eq $f.FullName) { continue }
+        if ($corpus[$k] -match [regex]::Escape($f.Name)) { $hit++ }
+    }
+    if ($hit -eq 0) {
+        $deadFiles++
+        Add-Result 'FAIL' ("零引用文件（死代码）: " + $f.FullName.Substring($Root.Length + 1) + "；要么删掉，要么让入口真的用起来")
+    }
+}
+if ($deadFiles -eq 0) { Add-Result 'OK' '无零引用文件：每个 .sh/.ps1 都被别处引用' }
+
+$shFiles = @($codeFiles | Where-Object { $_.Extension -eq '.sh' })
+$shCorpus = ($shFiles | ForEach-Object { $corpus[$_.FullName] }) -join "`n"
+$defs = @{}
+foreach ($f in $shFiles) {
+    $body = $corpus[$f.FullName]
+    if ([string]::IsNullOrWhiteSpace($body)) { continue }
+    foreach ($m in [regex]::Matches($body, '(?m)^\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(\)\s*\{')) {
+        $n = $m.Groups[1].Value
+        if (-not $defs.ContainsKey($n)) { $defs[$n] = $f.Name }
+    }
+}
+$deadFns = 0
+foreach ($n in $defs.Keys) {
+    $c = ([regex]::Matches($shCorpus, '(?<![A-Za-z0-9_])' + [regex]::Escape($n) + '(?![A-Za-z0-9_])')).Count
+    if ($c -le 1) {
+        $deadFns++
+        Add-Result 'WARN' ("疑似死函数: $n（定义于 " + $defs[$n] + "），全模块只有定义处一处命中；确认没被 eval/source 动态调用就删掉")
+    }
+}
+if ($deadFns -eq 0) { Add-Result 'OK' ("函数对账通过：" + $defs.Count + " 个定义都有调用点") }
+
+# 23) shell 语法（R27）
+#     sh -n 只解析不执行。语法错误的现场是"模块装上了但不启动"，排查代价最高。
+#     解释器优先级：本机 Git 的 sh → PATH 里的 sh → 都没有就 WARN 跳过（不许静默通过）。
+# Git for Windows 不一定装在 C:\Program Files\Git：先问 git 自己装在哪，再顺着它找 sh。
+# 写死路径的第一版在真机上就是"没装 Git"，把整项静默跳过了。
+$shExe = $null
+$gitCmd = Get-Command git -ErrorAction SilentlyContinue
+if ($gitCmd) {
+    $gd = Split-Path -Parent $gitCmd.Source
+    $gu = Split-Path -Parent $gd
+    foreach ($cand in @((Join-Path $gd 'sh.exe'), (Join-Path $gu 'bin\sh.exe'), (Join-Path $gu 'usr\bin\sh.exe'))) {
+        if (Test-Path -LiteralPath $cand) { $shExe = $cand; break }
+    }
+}
+if (-not $shExe) {
+    foreach ($cand in @('C:\Program Files\Git\bin\sh.exe', 'C:\Program Files\Git\usr\bin\sh.exe', 'C:\Program Files (x86)\Git\bin\sh.exe')) {
+        if (Test-Path -LiteralPath $cand) { $shExe = $cand; break }
+    }
+}
+if (-not $shExe) { $g2 = Get-Command sh -ErrorAction SilentlyContinue; if ($g2) { $shExe = $g2.Source } }
+if (-not $shExe) {
+    Add-Result 'WARN' '本机没有 sh（未装 Git for Windows），跳过 shell 语法检查：这一项必须补上，语法错误装到手机上才暴露'
+} else {
+    $badSyn = 0
+    foreach ($f in $shFiles) {
+        $r = & $shExe -n $f.FullName 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            $badSyn++
+            $first = (@($r | Where-Object { "$_" -match '\S' }) | Select-Object -First 1)
+            Add-Result 'FAIL' ("shell 语法错误: " + $f.FullName.Substring($Root.Length + 1) + " → " + "$first")
+        }
+    }
+    if ($badSyn -eq 0) { Add-Result 'OK' ("shell 语法通过：" + $shFiles.Count + " 个 .sh 全部 sh -n 无错") }
+}
+
+# 24) 单实例与资源看护（R28）
+#     双实例是隐形的：两个进程都活着，抢同一个端口/锁文件，现象是随机不可用。
+#     已出过：加速器 dnsfilter 两个实例相隔 5 秒启动，白名单从此不生效。
+#     ① 派生常驻进程（nohup / setsid / 后台 &）的模块必须有二选一：
+#        目录锁（mkdir 抢锁 / flock）或 argv 身份校验（读 /proc/<pid>/cmdline 比对）；二者皆无判 FAIL。
+#     ② 派生了常驻进程但没有内存看护（VmRSS / RSS）判 WARN：不会立刻坏，但会慢慢拖死设备。
+$spawnPat = 'nohup\s|setsid\s|start-stop-daemon|&\s*$'
+$lockPat = 'mkdir\s+[^\n]*lock|flock|exec\s+9>|set\s+-C|lockd'
+$identPat = '/proc/[^\n]*cmdline|is_guard|\bargv\b'
+$rssPat = 'VmRSS|RSS|rss'
+$shAll = ''
+foreach ($f in $shFiles) { $shAll += $corpus[$f.FullName] + "`n" }
+$spawns = [bool]($shAll -match $spawnPat)
+if (-not $spawns) {
+    Add-Result 'OK' '未派生常驻进程（纯安装期模块），单实例与资源看护不适用'
+} else {
+    $hasLock = [bool]($shAll -match $lockPat)
+    $hasIdent = [bool]($shAll -match $identPat)
+    if ($hasLock -or $hasIdent) {
+        $how = @()
+        if ($hasLock) { $how += '目录锁' }
+        if ($hasIdent) { $how += 'argv 身份校验' }
+        Add-Result 'OK' ('常驻进程有单实例保护：' + ($how -join ' + '))
+    } else {
+        Add-Result 'FAIL' '派生了常驻进程，却既没有目录锁也没有 argv 身份校验：重复启动会产生双实例，抢端口/抢锁后表现为随机不可用'
+    }
+    if ($shAll -match $rssPat) {
+        Add-Result 'OK' '有内存看护代码（VmRSS / RSS）'
+    } else {
+        Add-Result 'WARN' '派生了常驻进程，但没有内存看护（VmRSS / RSS）：内核跑飞时没人拉回来（mosdns 曾涨到 7.45 GB 拖死设备）'
+    }
+}
+
+# 25) IPv6 与卸载残留（R29）
+#     ① 承载 DNS/代理的模块不处理 IPv6，v6 流量会绕过分流直连出去——"加速了但没完全加速"，
+#        现象是"部分站点能开、部分打不开"，最难判断。
+#        判据要先看模块到底碰不碰网络：只派生常驻进程、但脚本里没有任何防火墙/路由/DNS 改写的
+#        清理类模块（例如缓存清理），v6 流量根本不经过它，要求它写 v6 处理是凑数。
+#     ② 运行数据在 /data/adb/<id>/ 或 /data/adb/<固定名>/，卸载模块目录不会带走它，uninstall.sh 必须清掉。
+$propPath = Join-Path $Root 'module.prop'
+$mid = ''
+if (Test-Path -LiteralPath $propPath) {
+    foreach ($ln in Get-Content -LiteralPath $propPath) { if ($ln -match '^id=(.+)$') { $mid = $Matches[1].Trim() } }
+}
+$netPat = '(?i)iptables|ip6tables|ip\s+rule|ip\s+route|dnsmasq|mosdns|resolv\.conf|/proc/sys/net|sing-box|mihomo|clash'
+$carriesNet = [bool]($shAll -match $netPat)
+if ($shAll -match '(?i)ipv6') {
+    Add-Result 'OK' '脚本里有 IPv6 处理'
+} elseif ($spawns -and $carriesNet) {
+    Add-Result 'WARN' '脚本里没有任何 IPv6 处理：承载 DNS/代理的模块应显式关闭或接管 v6，否则 v6 流量绕过分流'
+} elseif ($spawns) {
+    Add-Result 'OK' '有常驻进程但不改防火墙/路由/DNS，不承载网络流量，IPv6 不适用'
+} else {
+    Add-Result 'OK' '纯安装期模块，不承载流量，IPv6 不适用'
+}
+$uni = Join-Path $Root 'uninstall.sh'
+if (-not (Test-Path -LiteralPath $uni)) {
+    Add-Result 'FAIL' '缺少 uninstall.sh：/data/adb/<id>/ 下的运行数据卸载后不会被清理，会一直留在设备上'
+} else {
+    $ut = [IO.File]::ReadAllText($uni)
+    if ($ut -match 'rm\s+-rf\s+[^\n]*/data/adb/|\$DATA|MODPATH') {
+        Add-Result 'OK' 'uninstall.sh 会清理运行数据（/data/adb/ 下的模块数据目录）'
+    } else {
+        Add-Result 'WARN' 'uninstall.sh 里没看到清 /data/adb/ 下模块数据的语句：确认卸载后运行数据是否残留'
+    }
+}
+
+# 26) 检测套件自检（R30）
+#     判据本身也会坏：改一行正则，原来能抓的东西就抓不到，而且不会有任何报错。
+#     R21~R29 每条都用手工探针验过（假套层、假 Start-Sleep、假 .tmp_、假零引用文件），
+#     这些探针必须固化成脚本，否则下次改判据等于没有回归。
+$selfTest = $null
+$d4 = Get-Item -LiteralPath $Root
+for ($i = 0; $i -lt 4 -and $null -ne $d4; $i++) {
+    $cand2 = Join-Path $d4.FullName 'tools\selftest-check.ps1'
+    if (Test-Path -LiteralPath $cand2) { $selfTest = $cand2; break }
+    $d4 = $d4.Parent
+}
+if ($null -eq $selfTest) {
+    Add-Result 'WARN' '没找到 tools\selftest-check.ps1（模块单独拷出去时正常）：判据没有反向回归，改判据前必须补回来'
+} else {
+    $stTxt = [IO.File]::ReadAllText($selfTest)
+    $miss = @()
+    foreach ($k in @('零引用', 'shell 语法', '单实例', 'IPv6', '卸载', '套层', '逆序', '.tmp_', 'Start-Sleep')) {
+        if ($stTxt -notmatch [regex]::Escape($k)) { $miss += $k }
+    }
+    if ($miss.Count -gt 0) {
+        Add-Result 'WARN' ('selftest-check.ps1 覆盖面不全，缺：' + ($miss -join '、') + '；判据改了但探针没跟上')
+    } else {
+        Add-Result 'OK' '检测套件自检脚本在位，九类探针齐全'
+    }
+}
+# 27) 输出
 $out | ForEach-Object { Write-Output $_ }
 Write-Output ("--- 检查结束: {0} 项失败, {1} 项警告 ---" -f $script:fail, $script:warn)
 if ($script:fail -gt 0) { exit 1 } else { exit 0 }
