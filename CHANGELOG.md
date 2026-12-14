@@ -218,4 +218,7 @@
 - 协议化验收：两条线各自定义 `名称|OK|说明` / `名称|FAIL|说明`，缺 `verify.sh` 直接打不出包
 - LSP 线改为入口类输出协议日志，`verify.ps1` 从 `modules_*.log` 捞取判定
 - `check.ps1` 补打点完整性、日志完整性检查，打包排除 `run/`
-- 两条线文档去耦合，互不引用
+- **新增 §19 设备侧命令传递**：db shell 到设备要过 PowerShell / adb 参数 / sh / su 四层，引号、$、重定向、heredoc 必被其中一层吃掉，表现是"打印成功但没执行"。
+- 规定设备命令只走 base64 通道（cho <b64> | base64 -d | su -c sh）；超长命令（base64 > 24 KB）退化成 push /data/local/tmp/devcmd.sh 执行后删除。
+- deploy.ps1 / erify.ps1 / LSP erify.ps1 的 Dev() 已内置回退，套件 24→25。
+- 新增 check.ps1 第 29 段：	ools\*.ps1 直拼 su -c ' 或 shell 行带变量/重定向/管道即 FAIL；selftest-check.ps1 加反向探针（14 个全命中）。
