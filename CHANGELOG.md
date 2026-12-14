@@ -6,6 +6,8 @@
 
 ## 2026-12-13
 
+- **新增 §19 设备侧命令传递 + check 第 29 段（套件 24→25）**：`adb shell` 到设备要过 PowerShell / adb 参数 / sh / su 四层，引号、`$`、重定向、heredoc 必被其中一层吃掉，表现是"打印成功但没执行"。现规定设备命令只走 base64 通道（`echo <b64> | base64 -d | su -c sh`），超长命令（base64 > 24 KB）退化成 push `/data/local/tmp/devcmd.sh` 执行后删除；`deploy.ps1` / `verify.ps1` / LSP `verify.ps1` 的 `Dev()` 已内置回退。判据扫 `tools\*.ps1`，直拼 `su -c '` 或 shell 行带变量/重定向/管道即 FAIL；`selftest-check.ps1` 增加反向探针（14 个探针全命中）。同步两个模块的 check/verify 到套件 25。
+
 - **骨架新增 `lib/ratelimit.sh`（目标级令牌桶）**：把 §16 的口径落成代码，`service.sh` 启动时 source 并跑一次 `rl_gc`，探测脚本用 `rl_allow <host> <ip>` 判放行（1 就跳过该目标，不判死）。同目标 2 秒内不重复、每分钟 ≤4 次；跨目标并行不受限，只受带宽保护值约束。账本写 `$STATE_DIR/ratelimit`，7 天未更新由 `rl_gc` 清掉。只进骨架，不同步到现有模块。
 
 - **限流口径改为目标级（§16 澄清，不新增铁律编号）**：原文「探测令牌桶 ≤6/s、禁止连打与瞬发高并发」把跨目标并发也算成连打，7 个不同域各发 1 次同样被卡。现明确「连打」只指同一 host / 同一 IP 的重复请求（同目标 ≥2 次/2 秒、或 ≥4 次/分钟即拦），跨目标并发只受带宽保护值约束（默认 ≤8 路，可配）；`发布规范.md` 0.1 补同口径，模块侧判据放 `tools\check.local.ps1`（校验 `lib/ratelimit.sh` 的 `rl_allow` 存在且被 `probe.sh`、`lib/hint.sh` 调用）。
