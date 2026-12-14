@@ -1,4 +1,4 @@
-﻿# 模块基线 · 打包前静态检查
+﻿﻿# 模块基线 · 打包前静态检查
 # suite: 25
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
@@ -1139,6 +1139,8 @@ $devPs = @(Get-ChildItem -LiteralPath $Root -Recurse -File -Filter *.ps1 -ErrorA
     Where-Object { $_.FullName -notmatch '\\dist\\|\\\.git\\' })
 $devBad = 0
 foreach ($f in $devPs) {
+    # 判据自身与自检脚本里必然出现 shell 字样与变量，跳过，否则自己判自己
+    if ($f.Name -in @('check.ps1','selftest-check.ps1')) { continue }
     $lns = [IO.File]::ReadAllText($f.FullName) -split "`n"
     for ($i = 0; $i -lt $lns.Count; $i++) {
         $ln = $lns[$i]
