@@ -1,4 +1,4 @@
-﻿﻿# 检测套件自检（反向探针）
+﻿﻿﻿# 检测套件自检（反向探针）
 # 用法: .\tools\selftest-check.ps1 [-Keep] [-Only <探针名>]
 # 原理：把骨架复制到临时目录，逐个埋一个已知缺陷，跑 check.ps1，看它有没有点名。
 # 判据改了却没跟上，这里会红；探针没红，说明判据已经失效。
@@ -82,7 +82,7 @@ $probes = @(
             param($mod)
             New-Item -ItemType Directory -Force -Path (Join-Path $mod 'tools') > $null
             Set-Content -LiteralPath (Join-Path $mod 'tools\probe_adb.ps1') -Value '& $adb shell "su -c ''id -u''"' -Encoding utf8
-        } }
+        } },
     @{ Name = '卸载不清数据'; Expect = '没看到清'; Setup = {
             param($mod)
             Set-Content -LiteralPath (Join-Path $mod 'uninstall.sh') -Value '#!/system/bin/sh\necho bye' -Encoding utf8
