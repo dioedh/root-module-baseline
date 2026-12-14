@@ -1,4 +1,4 @@
-﻿﻿# 模块基线 · 打包前静态检查
+﻿﻿﻿# 模块基线 · 打包前静态检查
 # suite: 25
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
@@ -1144,7 +1144,9 @@ foreach ($f in $devPs) {
     $lns = [IO.File]::ReadAllText($f.FullName) -split "`n"
     for ($i = 0; $i -lt $lns.Count; $i++) {
         $ln = $lns[$i]
+        if ($ln -match '^\s*#') { continue }
         if ($ln -notmatch '\bshell\b') { continue }
+        if ($ln -match 'which\s+base64') { continue }
         if ($ln -match 'base64\s+-d') { continue }
         if ($ln -match '/data/local/tmp/') { continue }
         $where = $f.FullName.Substring($Root.Length + 1) + ':' + ($i + 1)
