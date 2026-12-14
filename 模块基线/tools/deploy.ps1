@@ -76,7 +76,16 @@ Step "设备 $Device"
 function Dev([string]$cmd) {
     $c = $cmd -replace "`r`n", "`n" -replace "`r", "`n"
     $b = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($c))
-    $o = & $Adb -s $Device shell "echo $b | base64 -d | su -c sh" 2>&1
+    # 超长命令不能塞进 adb shell 参数：有长度上限，超了会被截断，后半段静默丢失。
+    # 这里退化成 push 脚本再执行，路径固定，执行完立刻删。
+    if ($b.Length -gt 24576) {
+        $tmp = Join-Path $env:TEMP ('devcmd-' + [guid]::NewGuid().ToString('N') + '.sh')
+        [IO.File]::WriteAllText($tmp, $c, (New-Object Text.UTF8Encoding($false)))
+        & $Adb -s $Device push $tmp '/data/local/tmp/devcmd.sh' 2>&1 | Out-Null
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        $o2 = & $Adb -s $Device shell "su -c 'sh /data/local/tmp/devcmd.sh'; rm -f /data/local/tmp/devcmd.sh" 2>&1
+        return @($o2 | ForEach-Object { "$_" })
+    }    $o = & $Adb -s $Device shell "echo $b | base64 -d | su -c sh" 2>&1
     return @($o | ForEach-Object { "$_" })
 }
 

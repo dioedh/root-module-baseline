@@ -78,7 +78,11 @@ $probes = @(
             param($mod)
             Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'sleep 30 &' -Encoding utf8
         } },
-    @{ Name = '卸载不清数据'; Expect = '没看到清'; Setup = {
+    @{ Name = '设备命令传递'; Expect = '设备命令传递'; Setup = {
+            param($mod)
+            New-Item -ItemType Directory -Force -Path (Join-Path $mod 'tools') > $null
+            Set-Content -LiteralPath (Join-Path $mod 'tools\probe_adb.ps1') -Value '& $adb shell "su -c ''id -u''"' -Encoding utf8
+        } }    @{ Name = '卸载不清数据'; Expect = '没看到清'; Setup = {
             param($mod)
             Set-Content -LiteralPath (Join-Path $mod 'uninstall.sh') -Value '#!/system/bin/sh\necho bye' -Encoding utf8
         } }

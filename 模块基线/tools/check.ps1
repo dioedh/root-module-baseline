@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 24
+# suite: 25
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -1129,6 +1129,33 @@ if (Test-Path -LiteralPath $distDir2) {
     }
 }
 
+# 29) 设备命令传递（R33）
+#     adb shell 到设备要过四层：PowerShell → adb.exe 参数 → 设备 adb → sh → su。
+#     命令里只要有引号、$、反引号、重定向、heredoc，必有一层把它吃掉，
+#     表现是"打印了成功但脚本根本没跑"，不报错、不留痕，最难查。
+#     唯一允许的形态：整段 sh 转 base64，再 echo <b64> | base64 -d | su -c sh；
+#     超长命令（base64 > 24 KB）改成 push /data/local/tmp/<name>.sh 再执行。
+$devPs = @(Get-ChildItem -LiteralPath $Root -Recurse -File -Filter *.ps1 -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -notmatch '\\dist\\|\\\.git\\' })
+$devBad = 0
+foreach ($f in $devPs) {
+    $lns = [IO.File]::ReadAllText($f.FullName) -split "`n"
+    for ($i = 0; $i -lt $lns.Count; $i++) {
+        $ln = $lns[$i]
+        if ($ln -notmatch '\bshell\b') { continue }
+        if ($ln -match 'base64\s+-d') { continue }
+        if ($ln -match '/data/local/tmp/') { continue }
+        $where = $f.FullName.Substring($Root.Length + 1) + ':' + ($i + 1)
+        if ($ln -match "su\s+-c\s+['`"]") {
+            $devBad++
+            Add-Result 'FAIL' ('设备命令传递：' + $where + ' 用 adb shell 直接拼 su -c 字符串，引号会被某一层吃掉；改成 base64 通道（执行者约束 §19）')
+        } elseif ($ln -match '[\$`]|\|\||&&|>>?|<<') {
+            $devBad++
+            Add-Result 'FAIL' ('设备命令传递：' + $where + ' adb shell 里带变量/重定向/管道，会被本地或设备层解析；改成 base64 通道（执行者约束 §19）')
+        }
+    }
+}
+if ($devBad -eq 0) { Add-Result 'OK' '设备命令统一走 base64 通道，没有引号/变量/重定向直传' }
 # 28) 输出
 $out | ForEach-Object { Write-Output $_ }
 Write-Output ("--- 检查结束: {0} 项失败, {1} 项警告 ---" -f $script:fail, $script:warn)
