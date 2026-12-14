@@ -6,7 +6,10 @@
 
 ## 2026-12-13
 
-- **新增 §19 设备侧命令传递 + check 第 29 段（套件 24→25）**：`adb shell` 到设备要过 PowerShell / adb 参数 / sh / su 四层，引号、`$`、重定向、heredoc 必被其中一层吃掉，表现是"打印成功但没执行"。现规定设备命令只走 base64 通道（`echo <b64> | base64 -d | su -c sh`），超长命令（base64 > 24 KB）退化成 push `/data/local/tmp/devcmd.sh` 执行后删除；`deploy.ps1` / `verify.ps1` / LSP `verify.ps1` 的 `Dev()` 已内置回退。判据扫 `tools\*.ps1`，直拼 `su -c '` 或 shell 行带变量/重定向/管道即 FAIL；`selftest-check.ps1` 增加反向探针（14 个探针全命中）。同步两个模块的 check/verify 到套件 25。
+- **新增 §19 设备侧命令传递**：`adb shell` 到设备要过 PowerShell / adb 参数 / sh / su 四层，引号、`$`、重定向、heredoc 必被其中一层吃掉，表现是"打印成功但没执行"。
+- 设备命令只走 base64 通道（`echo <b64> | base64 -d | su -c sh`）；超长命令（base64 > 24 KB）退化成 push `/data/local/tmp/devcmd.sh`，执行后删除。
+- `deploy.ps1` / `verify.ps1` / LSP `verify.ps1` 的 `Dev()` 已内置回退，套件 24→25。
+- 新增 `check.ps1` 第 29 段：`tools\*.ps1` 直拼 `su -c '` 或 shell 行带变量/重定向/管道即 FAIL；`selftest-check.ps1` 加反向探针（14 个全命中）。
 
 - **骨架新增 `lib/ratelimit.sh`（目标级令牌桶）**：把 §16 的口径落成代码，`service.sh` 启动时 source 并跑一次 `rl_gc`，探测脚本用 `rl_allow <host> <ip>` 判放行（1 就跳过该目标，不判死）。同目标 2 秒内不重复、每分钟 ≤4 次；跨目标并行不受限，只受带宽保护值约束。账本写 `$STATE_DIR/ratelimit`，7 天未更新由 `rl_gc` 清掉。只进骨架，不同步到现有模块。
 
@@ -218,7 +221,3 @@
 - 协议化验收：两条线各自定义 `名称|OK|说明` / `名称|FAIL|说明`，缺 `verify.sh` 直接打不出包
 - LSP 线改为入口类输出协议日志，`verify.ps1` 从 `modules_*.log` 捞取判定
 - `check.ps1` 补打点完整性、日志完整性检查，打包排除 `run/`
-- **新增 §19 设备侧命令传递**：db shell 到设备要过 PowerShell / adb 参数 / sh / su 四层，引号、$、重定向、heredoc 必被其中一层吃掉，表现是"打印成功但没执行"。
-- 规定设备命令只走 base64 通道（cho <b64> | base64 -d | su -c sh）；超长命令（base64 > 24 KB）退化成 push /data/local/tmp/devcmd.sh 执行后删除。
-- deploy.ps1 / erify.ps1 / LSP erify.ps1 的 Dev() 已内置回退，套件 24→25。
-- 新增 check.ps1 第 29 段：	ools\*.ps1 直拼 su -c ' 或 shell 行带变量/重定向/管道即 FAIL；selftest-check.ps1 加反向探针（14 个全命中）。
