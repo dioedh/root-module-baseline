@@ -27,6 +27,19 @@
   - 验证：策略模式在临时注册表键上跑通「写入 → 幂等不重复 → 撤销 → 键清空」，真实 Chrome 策略键与 `Cert:\CurrentUser\Root` 全程零写入；PEM / DER 两种输入均通过。
   - 索引：`大纲.md` 第 2.1 节模板表该行补上两个浏览器脚本。
 
+- **补 Firefox 线：`firefox-policy.ps1`（桌面策略）、`firefox-nss.sh`（Linux / Android 直写 NSS 库）**
+  - 起因：上一轮 Chrome 线做完了，Firefox 只有 README 一句「不在本模板覆盖范围」，等于没实现；而 `ghcert`、`github-sni-bypass\lib\fftrust.sh` 里各有一份私有写法，都不入库。
+  - 事实依据（逐字取自 `mozilla/policy-templates` 官方文档），三点：
+    - `Certificates → Install` 是字符串数组，Firefox 64 起支持，DER 与 PEM 均可，装入信任串固定 `CT,CT,`。
+    - 只写文件名时按 `%USERPROFILE%\AppData\Local\Mozilla\Certificates`、`~/.mozilla/certificates`、`/usr/lib/mozilla/certificates` 查找；Firefox 65 起可用绝对路径，`policies.json` 内 Windows 反斜杠须转义成 `\\`。
+    - `Certificates → ImportEnterpriseRoots` 对应 `security.enterprise_roots.enabled`，仅 Windows / macOS 有效，Linux 不支持（Mozilla bug 1600509）；它只搬系统库已有证书，不新增信任。
+  - 做法一：`firefox-policy.ps1` 把证书导出成 `<指纹>.cer` 落到 `%LOCALAPPDATA%\Mozilla\Certificates`，策略里只写裸文件名，绕开反斜杠转义坑；读现有 `policies.json` 后摊平成有序字典再改，别人的策略键原样保留；写完回读确认；写前留 `.bak`。安装目录从 `App Paths\firefox.exe` 注册表项探测，再退到三个常见路径。
+  - 做法二：`firefox-nss.sh` 自动扫 `~/.mozilla/firefox`、snap、librewolf、waterfox 与 Android `/data/data/org.mozilla.firefox/files/mozilla` 下所有含 `cert9.db` 的 profile，`certutil -A -t "C,,"` 导入，导入前先删同名保证幂等；缺 `certutil` 时明确报缺依赖而不是静默跳过。
+  - 边界写明：Android 版 Firefox 不读 APK 外的 `policies.json`，改它等于重签安装包，所以移动端只走 `cert9.db`；写库前必须完全退出 Firefox，库被占用会失败或写坏。
+  - 验证：`firefox-policy.ps1` 在临时目录跑三段——预置含他人策略键的 `policies.json` → 首次写入（他人键 `DisableTelemetry`、`other.der` 均保留，追加本证书，回读确认）→ 二次执行不重复增加 → `-Remove` 只删自己那条并删落地证书，他人键不动；`firefox-nss.sh` 过 `sh -n`。
+  - 索引：`大纲.md` 第 2.1 节模板表该行补两个 Firefox 脚本；`README.md` 文件清单由六个脚本改为八个，新增「Firefox 这条线」整节，并把「常见失败」里原来那句「不在本模板覆盖范围」改成两条可操作的排查项。
+  - 未验证项（如实标注）：`firefox-nss.sh` 未在真实 Linux / Android profile 上跑过，本机无 `certutil`；只在语法层通过。
+
 ## 2026-12-15
 
 - **LSP 线没有合法同步入口（R24 对它等于空文）；run-3x 默认根指错**
