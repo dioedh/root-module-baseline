@@ -272,5 +272,7 @@ if ($fail.Count -eq 0 -and $warn.Count -eq 0) {
     $warn | ForEach-Object { Write-Output "[警告] $_" }
     Write-Output ("[LSP检查] 失败 {0} 项，警告 {1} 项" -f $fail.Count, $warn.Count)
 }
+# 统一汇总行：tools\run-3x.ps1 只认这一种格式，缺了就等于三遍检测空转
+Write-Output ("--- 检查结束: {0} 项失败, {1} 项警告 ---" -f $fail.Count, $warn.Count)
 if ($fail.Count -gt 0) { exit 1 }
 exit 0

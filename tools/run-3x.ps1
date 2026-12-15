@@ -35,8 +35,20 @@ function Get-Counts([string]$text) {
 $report = New-Object System.Collections.Generic.List[object]
 for ($i = 1; $i -le $Runs; $i++) {
     $out = (& $psExe -NoProfile -File $check -Root $Root 2>&1) -join "`n"
+    $checkExit = $LASTEXITCODE
     $c = Get-Counts $out
-    if ($null -eq $c) { $c = [pscustomobject]@{ Fail = -1; Warn = -1 } }
+    if ($null -eq $c) {
+        # 解析不到汇总行 = 这套判据对本次检测无效，按失败处理。
+        # 以前这里兜底成 -1，而判定是 "> 0"，-1 永远不触发，等于假绿。
+        $report.Add([pscustomobject]@{ 第几遍 = $i; 静态失败 = 1; 静态警告 = 0; 动态失败 = 0 })
+        Write-Output ("  第 {0} 遍：check.ps1 没有可解析的汇总行（exit={1}），判据失效 → 按失败处理" -f $i, $checkExit)
+        continue
+    }
+    if ($checkExit -ne 0 -and $c.Fail -eq 0) {
+        # 汇总说 0 失败、退出码却不是 0，两者矛盾，按失败处理
+        $c.Fail = 1
+        Write-Output ("  第 {0} 遍：汇总写 0 失败但 exit={1}，自相矛盾 → 按失败处理" -f $i, $checkExit)
+    }
     $vFail = 0
     $vState = if ($NoVerify) { '跳过' } elseif (-not (Test-Path -LiteralPath $verify)) { '无 verify.ps1，跳过' } else { '' }
     if (-not $NoVerify -and (Test-Path -LiteralPath $verify)) {
