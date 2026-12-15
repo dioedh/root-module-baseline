@@ -1052,6 +1052,33 @@ if (-not $shExe) {
     }
     if ($badSyn -eq 0) { Add-Result 'OK' ("shell 语法通过：" + $shFiles.Count + " 个 .sh 全部 sh -n 无错") }
 }
+# 23b) bashism 黑名单（R27 补充）：sh -n 走 Git bash，拦不住 bash 专属语法；
+#      mksh / busybox ash 不支持的写法列黑名单，命中点名文件与行号。
+#      只收"换了解释器就跑不动"的项；数组下标、local、$(( )) 这类 mksh 支持的不拦。
+$bashismRules = @(
+    @{ Re = '(?<![=!<>])==(?![=])'; Desc = 'bash 相等比较 ==（POSIX sh 用 =）' },
+    @{ Re = '^\s*function\s+[a-zA-Z_]'; Desc = 'function 关键字声明（sh 用 名字() { }）' },
+    @{ Re = '<<<'; Desc = 'here-string <<<（mksh 不支持）' },
+    @{ Re = '\b(mapfile|readarray)\b'; Desc = 'mapfile/readarray（bash 数组读入）' },
+    @{ Re = '\bdeclare\s+-A'; Desc = 'declare -A 关联数组（mksh 不支持）' },
+    @{ Re = '(^|\s)source\s+\S'; Desc = 'source 关键字（sh 用 . 点命令）' },
+    @{ Re = '\becho\s+-e\b'; Desc = 'echo -e（mksh/ash 行为不一致）' },
+    @{ Re = '\s&>'; Desc = '&> 合并重定向（sh 用 >file 2>&1）' }
+)
+$bashBad = 0
+foreach ($f in $shFiles) {
+    $blines = [IO.File]::ReadAllLines($f.FullName)
+    for ($bi = 0; $bi -lt $blines.Count; $bi++) {
+        if ($blines[$bi] -match '^\s*#') { continue }
+        foreach ($rule in $bashismRules) {
+            if ($blines[$bi] -match $rule.Re) {
+                $bashBad++
+                Add-Result 'FAIL' ("shell 方言不兼容: " + $f.FullName.Substring($Root.Length + 1) + ':' + ($bi + 1) + " → " + $rule.Desc)
+            }
+        }
+    }
+}
+if ($bashBad -eq 0) { Add-Result 'OK' 'shell 方言扫描通过：未发现 mksh/ash 不支持的 bashism' }
 
 # 24) 单实例与资源看护（R28）
 #     双实例是隐形的：两个进程都活着，抢同一个端口/锁文件，现象是随机不可用。
@@ -1136,7 +1163,7 @@ if ($null -eq $selfTest) {
 } else {
     $stTxt = [IO.File]::ReadAllText($selfTest)
     $miss = @()
-    foreach ($k in @('零引用', 'shell 语法', '单实例', 'IPv6', '卸载', '套层', '逆序', '.tmp_', 'Start-Sleep', '产物留存', '编译入口')) {
+    foreach ($k in @('零引用', 'shell 语法', '单实例', 'IPv6', '卸载', '套层', '逆序', '.tmp_', 'Start-Sleep', '产物留存', '编译入口', '方言', '世界可写', 'SELinux 上下文')) {
         if ($stTxt -notmatch [regex]::Escape($k)) { $miss += $k }
     }
     if ($miss.Count -gt 0) {
@@ -1169,6 +1196,40 @@ if (Test-Path -LiteralPath $distDir2) {
         Add-Result 'FAIL' ("dist 里有认不出命名的 zip：" + (($odd2 | Select-Object -First 6 | ForEach-Object { $_.Name }) -join '、') + "；改成 <id>-v<主>.<次>.<修>.zip 或删掉")
     }
 }
+
+# 31) 权限与 SELinux（R33）
+#     口径对照 topjohnwu/Magisk scripts/util_functions.sh 的 set_perm()：
+#     属主属组 → chmod 权限位 → chcon 上下文（缺省 u:object_r:system_file:s0）。
+#     本静态段只拦两类本地能判的：世界可写权限位、SELinux 上下文格式写错。
+#     bin/ 下二进制有没有在 customize.sh 里 set_perm 0755，静态关联不准，留人工复核。
+$permBad = 0
+$ctxBad = 0
+foreach ($f in $shFiles) {
+    $plines = [IO.File]::ReadAllLines($f.FullName)
+    for ($pi = 0; $pi -lt $plines.Count; $pi++) {
+        if ($plines[$pi] -match '^\s*#') { continue }
+        $p = $plines[$pi]
+        # 世界可写：chmod 权限串末位（other）含写位（八进制 2）。变量权限放行，静态拿不到值。
+        if ($p -match 'chmod\s+(?:-R\s+)?([0-7]{3,4})\b') {
+            $perm = $Matches[1]
+            $otherVal = [Convert]::ToInt32($perm.Substring($perm.Length - 1), 8)
+            if (($otherVal -band 2) -ne 0) {
+                $permBad++
+                Add-Result 'FAIL' ("权限过宽（世界可写）: " + $f.FullName.Substring($Root.Length + 1) + ':' + ($pi + 1) + " → chmod $perm；other 位不许写，日志/配置按 0644/0600/0660 给")
+            }
+        }
+        # SELinux 上下文字面量必须是 u:object_r:<label>:s0。变量传参（chcon "$_ctx"）放行。
+        if ($p -match 'chcon\s' -and $p -match 'u:') {
+            $ctx = [regex]::Match($p, 'u:object_r:[a-z0-9_]+:s0')
+            if (-not $ctx.Success) {
+                $ctxBad++
+                Add-Result 'FAIL' ("SELinux 上下文格式错: " + $f.FullName.Substring($Root.Length + 1) + ':' + ($pi + 1) + " → 应为 u:object_r:<label>:s0（对照 Magisk util_functions.sh set_perm）")
+            }
+        }
+    }
+}
+if ($permBad -eq 0) { Add-Result 'OK' '权限位扫描通过：未发现世界可写（other 写位）' }
+if ($ctxBad -eq 0) { Add-Result 'OK' 'SELinux 上下文格式通过：字面量上下文均为 u:object_r:<label>:s0' }
 
 # 29) 设备命令传递（R33）
 #     adb shell 到设备要过四层：PowerShell → adb.exe 参数 → 设备 adb → sh → su。

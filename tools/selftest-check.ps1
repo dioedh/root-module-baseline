@@ -111,6 +111,18 @@ description=standalone
             Set-Content -LiteralPath (Join-Path $top 'tools\build.ps1') -Value $stub -Encoding utf8
             $bp = "Compress-Archive -Path (Join-Path `$PWD '*') -DestinationPath (Join-Path `$PWD 'x.zip')"
             Set-Content -LiteralPath (Join-Path $top 'tools\bad-pack.ps1') -Value $bp -Encoding utf8
+        } },
+    @{ Name = 'bashism 相等比较'; Expect = 'shell 方言不兼容'; Setup = {
+            param($mod)
+            Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'if [ "$a" == "b" ]; then' -Encoding utf8
+        } },
+    @{ Name = '世界可写权限位'; Expect = '世界可写'; Setup = {
+            param($mod)
+            Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'chmod 777 "$X" 2>/dev/null' -Encoding utf8
+        } },
+    @{ Name = 'SELinux 上下文格式错'; Expect = 'SELinux 上下文格式错'; Setup = {
+            param($mod)
+            Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'chcon u:object_r:vendor_file "$X" 2>/dev/null' -Encoding utf8
         } }
 )
 

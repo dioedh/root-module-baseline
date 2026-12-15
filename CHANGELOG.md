@@ -6,6 +6,15 @@
 
 ## 2026-12-16
 
+- **新增 R33 + 约束 §21：权限位、SELinux 上下文与 mksh 方言判据补齐**
+  - 起因：之前全仓扫过，SELinux / 权限 / mksh 语义差异没有任何静态判据；`sh -n` 走 Git bash，拦不住 bash 专属语法。
+  - 检索（§3.3，对照上游）：`topjohnwu/Magisk` `scripts/util_functions.sh` 的 `set_perm()` 口径为 chown → chmod → chcon，上下文缺省 `u:object_r:system_file:s0`；权限位目录/二进制 0755、文件 0644。来源 `https://raw.githubusercontent.com/topjohnwu/Magisk/master/scripts/util_functions.sh`。
+  - 判据：`check.ps1` 第 31 段拦世界可写（other 位含写位）与半截 SELinux 上下文；第 23b 段拦八类 bashism（`==`、`function`、`<<<`、`mapfile/readarray`、`declare -A`、`source`、`echo -e`、`&>`）。
+  - 顺手修骨架：`functions.sh` 8 处、`uninstall.sh` 1 处 `[ ... == ... ]` 改成 POSIX `=`，`sh -n` 0 错；`$(( ))`、`local`、`[[ ]]` mksh 支持，不拦。
+  - 探针：`selftest-check.ps1` 加 3 个（bashism 比较、世界可写、SELinux 上下文错），共 19 个，0 漏检。
+  - 静态判不了的：`bin/` 二进制有没有在 customize.sh 里 `set_perm 0755` 关联不准，留装机后人工复核，§21.3 写明。
+  - 影响面：`模块基线\tools\check.ps1`、`tools\selftest-check.ps1` 改动；模块要跟就各自拷一份，两条线 `build.ps1` 零改动。
+
 - **新增 R32 + `执行者约束.md` §20：编译只走统一入口，AI 调得动才算数**
   - 起因：`build.ps1` 有了，但没有规范说"谁必须用它、怎么用、什么样算编对了"，换一个对话进来照样自己拼 `aapt2/d8/apksigner`。
   - 检索（§3.3，借鉴重写）：机器可读的构建契约（preflight + 单 JSON + 退出码 + 产物摘要）在 GitHub Actions runner、`cargo --message-format=json`、`docker build --progress=plain` 里是通行做法，无单一仓库可搬，按约定自写。
