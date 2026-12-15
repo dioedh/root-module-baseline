@@ -128,6 +128,48 @@ description=standalone
     @{ Name = 'SELinux 上下文格式错'; Expect = 'SELinux 上下文格式错'; Setup = {
             param($mod)
             Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'chcon u:object_r:vendor_file "$X" 2>/dev/null' -Encoding utf8
+        } },
+    @{ Name = '工具清单镜像域名'; Expect = '域名不在 officialHosts'; Setup = {
+            param($mod, $top)
+            New-Item -ItemType Directory -Force -Path (Join-Path $top 'tools') > $null
+            $bf = "param([switch]`$Json, [switch]`$PreflightOnly, [switch]`$FetchMissing)`n`$m = Get-Content (Join-Path `$PSScriptRoot 'toolchain.manifest.json')`n`$overallExit = 0`nexit `$overallExit"
+            Set-Content -LiteralPath (Join-Path $top 'tools\build.ps1') -Value $bf -Encoding utf8
+            $mj = '{"schema":1,"officialHosts":["dl.google.com"],"items":[{"id":"x","line":"apk","required":true,"url":"https://mirror.example.com/a.zip","size":1,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","target":"t","probes":["t/a"]}]}'
+            Set-Content -LiteralPath (Join-Path $top 'tools\toolchain.manifest.json') -Value $mj -Encoding utf8
+        } },
+    @{ Name = '工具清单校验值残缺'; Expect = 'sha256 不是 64 位'; Setup = {
+            param($mod, $top)
+            New-Item -ItemType Directory -Force -Path (Join-Path $top 'tools') > $null
+            $bf = "param([switch]`$Json, [switch]`$PreflightOnly, [switch]`$FetchMissing)`n`$m = Get-Content (Join-Path `$PSScriptRoot 'toolchain.manifest.json')`n`$overallExit = 0`nexit `$overallExit"
+            Set-Content -LiteralPath (Join-Path $top 'tools\build.ps1') -Value $bf -Encoding utf8
+            $mj = '{"schema":1,"officialHosts":["dl.google.com"],"items":[{"id":"x","line":"apk","required":true,"url":"https://dl.google.com/a.zip","size":1,"sha256":"abc123","target":"t","probes":["t/a"]}]}'
+            Set-Content -LiteralPath (Join-Path $top 'tools\toolchain.manifest.json') -Value $mj -Encoding utf8
+        } },
+    @{ Name = '缺工具补齐能力'; Expect = '缺工具补齐能力'; Setup = {
+            param($mod, $top)
+            New-Item -ItemType Directory -Force -Path (Join-Path $top 'tools') > $null
+            $bf = "param([switch]`$Json, [switch]`$PreflightOnly)`n`$overallExit = 0`nexit `$overallExit"
+            Set-Content -LiteralPath (Join-Path $top 'tools\build.ps1') -Value $bf -Encoding utf8
+            $mj = '{"schema":1,"officialHosts":["dl.google.com"],"items":[{"id":"x","line":"apk","required":true,"url":"https://dl.google.com/a.zip","size":1,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","target":"t","probes":["t/a"]}]}'
+            Set-Content -LiteralPath (Join-Path $top 'tools\toolchain.manifest.json') -Value $mj -Encoding utf8
+        } },
+    @{ Name = '工具本体入仓'; Expect = '仓库里躺着工具本体'; Setup = {
+            param($mod, $top)
+            New-Item -ItemType Directory -Force -Path (Join-Path $top 'tools') > $null
+            $bf = "param([switch]`$Json, [switch]`$PreflightOnly, [switch]`$FetchMissing)`n`$m = Get-Content (Join-Path `$PSScriptRoot 'toolchain.manifest.json')`n`$overallExit = 0`nexit `$overallExit"
+            Set-Content -LiteralPath (Join-Path $top 'tools\build.ps1') -Value $bf -Encoding utf8
+            $mj = '{"schema":1,"officialHosts":["dl.google.com"],"items":[{"id":"x","line":"apk","required":true,"url":"https://dl.google.com/a.zip","size":1,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","target":"t","probes":["t/a"]}]}'
+            Set-Content -LiteralPath (Join-Path $top 'tools\toolchain.manifest.json') -Value $mj -Encoding utf8
+            New-Item -ItemType Directory -Force -Path (Join-Path $top 'android-14') > $null
+            Set-Content -LiteralPath (Join-Path $top 'android-14\aapt2.exe') -Value 'x' -Encoding utf8
+        } },
+    @{ Name = '工具清单合规不误伤'; ExpectNot = '工具清单不合规'; Setup = {
+            param($mod, $top)
+            New-Item -ItemType Directory -Force -Path (Join-Path $top 'tools') > $null
+            $bf = "param([switch]`$Json, [switch]`$PreflightOnly, [switch]`$FetchMissing)`n`$m = Get-Content (Join-Path `$PSScriptRoot 'toolchain.manifest.json')`n`$overallExit = 0`nexit `$overallExit"
+            Set-Content -LiteralPath (Join-Path $top 'tools\build.ps1') -Value $bf -Encoding utf8
+            $mj = '{"schema":1,"officialHosts":["dl.google.com"],"items":[{"id":"x","line":"apk","required":true,"url":"https://dl.google.com/a.zip","size":1,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","target":"t","probes":["t/a"]}]}'
+            Set-Content -LiteralPath (Join-Path $top 'tools\toolchain.manifest.json') -Value $mj -Encoding utf8
         } }
 )
 

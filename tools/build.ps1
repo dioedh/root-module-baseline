@@ -13,7 +13,12 @@
 #   .\tools\build.ps1 -Line LSP骨架 -Clean      只编 LSP 线，先清 build\
 #   .\tools\build.ps1 -Root .\modules\autoegress   编指定模块目录（按结构自动判线）
 #   .\tools\build.ps1 -PreflightOnly            只查工具链，不落包（相当于 dry-run）
+#   .\tools\build.ps1 -FetchMissing             本地缺的工具按清单回源补齐，再编
 #   .\tools\build.ps1 -Json | ConvertFrom-Json  给 AI 的形态
+#
+# 工具获取口径（执行者约束 §22）：工具一律先落本地再调用，本地在就用本地；
+# 本地缺才回源，回源地址与校验值全在 tools\toolchain.manifest.json，校验不过拒绝落盘。
+# 缓存默认在 %LOCALAPPDATA%\root-module-baseline\toolchain-cache，仓库里不放工具本体。
 #
 # 只说编译与落包，不装机、不上传：装机走 deploy.ps1，上传一律人工确认。
 
@@ -25,6 +30,9 @@ param(
     [switch]$Clean,
     [switch]$Json,
     [switch]$PreflightOnly,
+    [switch]$FetchMissing,
+    [switch]$AllTools,
+    [string]$CacheDir = '',
     [int]$TimeoutSec = 1800
 )
 
@@ -36,8 +44,10 @@ $psExe = (Get-Process -Id $PID).Path
 $ts = Get-Date
 
 # ---------- 输出：JSON 模式进度走 stderr，stdout 留给单个 JSON 对象 ----------
+# 一律直写控制台，不走 Write-Output：函数里调 Say 时，管道输出会被调用方
+# 的 $x += (函数) 收进变量，日志就凭空消失（实测过）。
 function Say([string]$msg) {
-    if ($Json) { [Console]::Error.WriteLine($msg) } else { Write-Output $msg }
+    if ($Json) { [Console]::Error.WriteLine($msg) } else { [Console]::Out.WriteLine($msg) }
 }
 
 # ---------- 认线：有 module.prop 是 zip 线，有 xposed 结构是 LSP 线 ----------
@@ -49,10 +59,132 @@ function Get-Kind([string]$dir) {
     return 'unknown'
 }
 
-# ---------- 工具链探测：按线给不同的清单，缺项一律列出来 ----------
-function Get-Required([string]$kind) {
+# ---------- 工具链根目录：只认环境变量覆盖，路径字面量只准出现在这一处 ----------
+function Get-TcRoot {
     $tc = 'D:\AndroidToolchain'
     if ($env:ANDROID_TOOLCHAIN) { $tc = $env:ANDROID_TOOLCHAIN }
+    return $tc
+}
+
+# ---------- 缓存目录：默认在仓库外，仓库里只放清单 ----------
+function Get-CachePath {
+    if ($CacheDir) { return $CacheDir }
+    return (Join-Path $env:LOCALAPPDATA 'root-module-baseline\toolchain-cache')
+}
+
+# ---------- 清单：地址 / 大小 / 校验 / 落位目录的唯一真源 ----------
+function Read-ToolchainManifest {
+    $mf = Join-Path $repo 'tools\toolchain.manifest.json'
+    if (-not (Test-Path -LiteralPath $mf)) { throw "缺工具清单: $mf" }
+    return (Get-Content -LiteralPath $mf -Raw -Encoding UTF8 | ConvertFrom-Json)
+}
+
+function Get-MissingProbes([string]$tcRoot, $item) {
+    $miss = New-Object System.Collections.Generic.List[string]
+    foreach ($rel in @($item.probes)) {
+        $p = Join-Path $tcRoot $rel
+        if (-not (Test-Path -LiteralPath $p)) { $miss.Add($p) }
+    }
+    return $miss.ToArray()
+}
+
+# ---------- 单件工具：本地 → 缓存 → 回源，校验不过一律停 ----------
+function Invoke-FetchItem([string]$tcRoot, $item, [string]$cacheRoot) {
+    $r = [ordered]@{ id = $item.id; action = 'skip'; path = ''; ok = $false; note = '' }
+
+    $miss = @(Get-MissingProbes $tcRoot $item)
+    if ($miss.Count -eq 0) {
+        $r.action = 'local'
+        $r.ok = $true
+        $r.note = '本地已有，不回源'
+        Say ("[本地已有] " + $item.id)
+        return [pscustomobject]$r
+    }
+
+    if (-not (Test-Path -LiteralPath $cacheRoot)) {
+        New-Item -ItemType Directory -Path $cacheRoot -Force | Out-Null
+    }
+    $zipName = [IO.Path]::GetFileName(([uri]$item.url).AbsolutePath)
+    $zipPath = Join-Path $cacheRoot $zipName
+
+    $fromCache = $false
+    if (Test-Path -LiteralPath $zipPath) {
+        $sz = (Get-Item -LiteralPath $zipPath).Length
+        if ($sz -eq $item.size) {
+            $h = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLower()
+            if ($h -eq $item.sha256.ToLower()) { $fromCache = $true }
+        }
+        if (-not $fromCache) {
+            Say ("[缓存不认] " + $zipName + " 大小或校验对不上，删掉重拉")
+            Remove-Item -LiteralPath $zipPath -Force
+        }
+    }
+
+    if ($fromCache) {
+        $r.action = 'cache'
+        Say ("[本地缓存] " + $item.id + "  校验通过，不回源")
+    } else {
+        $r.action = 'download'
+        Say ("[回源] " + $item.id + "  <- " + $item.url)
+        $part = $zipPath + '.part'
+        if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part -Force }
+        $oldPref = $ProgressPreference
+        $ProgressPreference = 'SilentlyContinue'
+        try {
+            Invoke-WebRequest -Uri $item.url -OutFile $part -TimeoutSec 1800 -UseBasicParsing
+        } finally {
+            $ProgressPreference = $oldPref
+        }
+        $got = (Get-Item -LiteralPath $part).Length
+        if ($got -ne $item.size) {
+            Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+            throw ("大小不符：" + $item.id + " 期望 " + $item.size + " 实际 " + $got + "；清单可能过期，先核官方再改清单，不许将就")
+        }
+        $h = (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash.ToLower()
+        if ($h -ne $item.sha256.ToLower()) {
+            Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+            throw ("校验不符：" + $item.id + " 期望 " + $item.sha256 + " 实际 " + $h + "；拒绝落盘")
+        }
+        Move-Item -LiteralPath $part -Destination $zipPath -Force
+    }
+
+    # 解压：先解到工具链根下的临时目录，再整体换位；半截目录不许留在目标位置
+    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
+    $inflate = Join-Path $tcRoot ('.inflate_' + $item.id)
+    if (Test-Path -LiteralPath $inflate) { Remove-Item -LiteralPath $inflate -Recurse -Force }
+    New-Item -ItemType Directory -Path $inflate -Force | Out-Null
+    [IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $inflate)
+
+    $tops = @(Get-ChildItem -LiteralPath $inflate -Force)
+    $payload = $inflate
+    if ($tops.Count -eq 1 -and $tops[0].PSIsContainer) { $payload = $tops[0].FullName }
+
+    $dest = Join-Path $tcRoot $item.target
+    $old = $dest + '.old'
+    if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }
+    if (Test-Path -LiteralPath $dest) { Move-Item -LiteralPath $dest -Destination $old }
+    try {
+        Move-Item -LiteralPath $payload -Destination $dest
+    } catch {
+        if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old -Destination $dest }
+        throw
+    }
+    if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }
+    if (Test-Path -LiteralPath $inflate) { Remove-Item -LiteralPath $inflate -Recurse -Force -ErrorAction SilentlyContinue }
+
+    $still = @(Get-MissingProbes $tcRoot $item)
+    if ($still.Count -gt 0) { throw ("解压后仍缺：" + $item.id + " → " + ($still -join ', ')) }
+
+    $r.path = $dest
+    $r.ok = $true
+    $r.note = '已落本地'
+    Say ("[落位] " + $item.id + "  → " + $dest)
+    return [pscustomobject]$r
+}
+
+# ---------- 工具链探测：按线给不同的清单，缺项一律列出来 ----------
+function Get-Required([string]$kind) {
+    $tc = Get-TcRoot
     if ($kind -eq 'zip') {
         # zip 线只用 PowerShell 自带的 Compress-Archive，没有外部依赖
         return @()
@@ -101,6 +233,25 @@ if ($Root) {
 
 if ($targets.Count -eq 0) { throw "没有找到可编译的目标（仓库根: $repo）" }
 
+# ---------- 工具补齐（§22）：只在要编 apk 线时做；本地缺才回源，校验不过就停 ----------
+$fetchLog = @()
+$needApk = @($targets | Where-Object { $_.Kind -eq 'lsp' })
+if ($FetchMissing -and $needApk.Count -gt 0) {
+    $tcRoot = Get-TcRoot
+    $cacheRoot = Get-CachePath
+    Say ("[工具] 本地根：" + $tcRoot)
+    Say ("[工具] 缓存根：" + $cacheRoot)
+    $man = Read-ToolchainManifest
+    foreach ($it in @($man.items)) {
+        if ($it.line -ne 'apk') { continue }
+        if (-not $it.required -and -not $AllTools) {
+            Say ("[跳过] " + $it.id + "（可选工具，用 -AllTools 才补）")
+            continue
+        }
+        $fetchLog += (Invoke-FetchItem $tcRoot $it $cacheRoot)
+    }
+}
+
 $results = New-Object System.Collections.Generic.List[object]
 $overallExit = 0
 
@@ -129,6 +280,11 @@ foreach ($t in $targets) {
     if ($missing.Count -gt 0) {
         Say "[缺工具链] $($t.Name)：$($missing.Count) 项"
         foreach ($m in $missing) { Say "    $m" }
+        if (-not $FetchMissing) {
+            Say '    补：.\tools\build.ps1 -FetchMissing   （按 tools\toolchain.manifest.json 回源，校验通过才落盘）'
+        } else {
+            Say '    回源后仍缺：先核官方地址与校验值再改清单，不许手工往工具链目录里塞文件'
+        }
         $entry.verdict = 'no-toolchain'
         if ($overallExit -lt 2) { $overallExit = 2 }
         $results.Add([pscustomobject]$entry)
@@ -236,6 +392,7 @@ $doc = [ordered]@{
     repo       = $repo
     mode       = $modeName
     exitCode   = $overallExit
+    fetch      = $fetchLog
     targets    = $results
 }
 

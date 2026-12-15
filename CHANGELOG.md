@@ -6,6 +6,19 @@
 
 ## 2026-12-16
 
+- **新增 R34 + 约束 §22：工具先落本地再调用，本地缺才回源**
+  - 起因：工具一直在平台侧现取现用——每次都要重新拉，看不到本地仓库、改不了本地文件、断网就停；本地缺了也只能手工往工具链目录里塞文件，塞完没有任何记录说明这批文件哪来的。
+  - 口径：工具一律下到本地再调用；本地在就用本地，本地缺才回源，回源后落在本地继续。三类工具分别落位——仓库脚本随 clone、编译链在 `D:\AndroidToolchain`（`$env:ANDROID_TOOLCHAIN` 可覆盖）、上游依赖在各线 `deps\`。
+  - 回源账本：新增 `tools\toolchain.manifest.json`，记 id / 官方 url / size / SHA1 / SHA256 / 落位目录 / 探针文件；`officialHosts` 白名单只收 `dl.google.com`、`github.com`、`objects.githubusercontent.com`、`release-assets.githubusercontent.com`。
+  - 校验基准是实测得来的，不是照抄：本地四个 zip 的 SHA1 全部对上 Google SDK 清单（`repository2-1.xml` / `repository2-3.xml`），Temurin JDK 的 SHA256 对上官方 `.sha256.txt`。`platform-34` 的官方文件名是 `platform-34-ext7_r03.zip`（rev3），按 `platform-34_r03.zip` 猜是 404。
+  - 实现：`tools\build.ps1` 新增 `-FetchMissing`（按清单补本地缺项，`-AllTools` 连可选工具一起补）、`-CacheDir`（默认 `%LOCALAPPDATA%\root-module-baseline\toolchain-cache`）。顺序是 本地探针 → 本地缓存（大小 + SHA256 都对才算命中）→ 回源下载 → 校验 → 解压到临时目录再整体换位；任一步不符就删半截、报错、不落盘。缺工具链时输出补齐命令，不再只报缺就算完。
+  - 判据：`check.ps1` 新增第 32 段——清单存在且字段全、url 只收官方域名、sha256 必须 64 位、`build.ps1` 必须带 `-FetchMissing` 且读清单、除 `build.ps1` 外不许有第二处「下载 + 解压」、仓库里出现 `android-14` / `android-34` / `jdk-17*` / `.inflate_*` 判 FAIL。
+  - 实测（临时工具链根 + 临时缓存，非真实环境）：① 本地齐 → 三件全部 `action=local`、不回源、exit 0；② 空工具链不带 `-FetchMissing` → 列 6 项缺失 + 给补齐命令 + exit 2；③ 缺 build-tools 带 `-FetchMissing` → 真实下载 58 MB、SHA256 通过、解压落位、四个探针到位、exit 0（3.4 秒）；④ 复跑同缓存 → `action=cache`，不再下载；⑤ 把缓存包尾追 7 字节 → 判「缓存不认」、删掉重拉、校验通过后落位。
+  - 顺带修掉的缺陷：`Say` 原来用 `Write-Output`，函数里调用时日志会被调用方的 `$x += (函数)` 收进变量、凭空消失（实测非 `-Json` 模式缓存命中那段日志整段丢了）。现改为直写控制台，`-Json` 仍走 stderr。
+  - 顺带修的过期数字：约束 §5 借口表写着「31 条铁律里纯机器能拦的有 16 条」，实际早已 33 条；现改为不写死条数的表述，并对齐真实统计（34 条中纯机器 18 条）。`AGENTS.md`、`大纲.md` 的「33 条」「十二类 / 十九个探针」同步改为 34 条、25 个。
+  - 探针：`selftest-check.ps1` 加 5 个（镜像域名、校验值残缺、缺补齐能力、工具本体入仓、合规不误伤），25 探针 0 漏检。
+  - 影响面：`执行者约束.md`、`发布规范.md`（R34，铁律 33→34）、`tools\toolchain.manifest.json`（新增）、`tools\build.ps1`、`模块基线\tools\check.ps1`、`tools\selftest-check.ps1`、`AGENTS.md`、`大纲.md`、`.gitattributes`。模块侧要跟就各自拷 `check.ps1`；两条线的 `build.ps1` 零改动。
+
 - **约束 §1 补过程透出节奏：做完一个问题就贴一块，再做下一个**
   - 起因：体感"操作做完了才一次性贴上来，中间过程看不见"。查现行 §1 只约束了最终记录块要完整可复现，没写阶段间逐步透出；执行上又把多阶段攒到最后倒出。
   - 改动：§1 第 9 行改为做完一个问题即贴、再进下一个；第 16 行明确块内合并、块间逐步透出、不等全部跑完；禁止项补"把过程攒到全部完成才贴出"。§16 第 272 行去掉"只回关键结果"，补明批量合并的只是同一问题内多条命令，命令与原始结果不许省。

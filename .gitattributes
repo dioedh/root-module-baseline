@@ -4,6 +4,7 @@
 *.prop text eol=lf
 *.md text eol=lf
 *.ps1 text eol=crlf
+*.json text eol=lf
 *.go text eol=lf
 *.yaml text eol=lf
 *.html text eol=lf

@@ -1194,7 +1194,7 @@ if ($null -eq $selfTest) {
 } else {
     $stTxt = [IO.File]::ReadAllText($selfTest)
     $miss = @()
-    foreach ($k in @('零引用', 'shell 语法', '单实例', 'IPv6', '卸载', '套层', '逆序', '.tmp_', 'Start-Sleep', '产物留存', '编译入口', '方言', '世界可写', 'SELinux 上下文')) {
+    foreach ($k in @('零引用', 'shell 语法', '单实例', 'IPv6', '卸载', '套层', '逆序', '.tmp_', 'Start-Sleep', '产物留存', '编译入口', '方言', '世界可写', 'SELinux 上下文', '工具清单', '缺工具补齐能力', '仓库里躺着工具本体')) {
         if ($stTxt -notmatch [regex]::Escape($k)) { $miss += $k }
     }
     if ($miss.Count -gt 0) {
@@ -1339,6 +1339,93 @@ if ($null -eq $repoRoot2 -or -not (Test-Path -LiteralPath (Join-Path $repoRoot2 
             Add-Result 'FAIL' ('绕过统一入口手工打包：' + (($hitPack | Select-Object -First 5) -join '、') + '；出包只许走 build.ps1 或 tools\build.ps1（执行者约束 §20 / R32）')
         } else {
             Add-Result 'OK' '造包只在 build.ps1 里：其它脚本没有压缩写入，只有 build 脚本能出包'
+        }
+    }
+}
+# 32) 工具获取口径（R34）
+#     工具先落本地再调用，本地缺才回源；回源的账本只有 tools\toolchain.manifest.json 一处。
+#     这里查六件：清单在不在、字段全不全、url 是不是官方域名、sha256 是不是 64 位、
+#     统一入口有没有 -FetchMissing、有没有第二套"下载 + 解压"的手；外加仓库里不许躺工具本体。
+if ($null -eq $repoRoot2 -or -not (Test-Path -LiteralPath (Join-Path $repoRoot2 'tools'))) {
+    Add-Result 'OK' '没找到仓库根 tools\（模块单独拷出去时正常），跳过工具获取对账'
+} else {
+    $mf2 = Join-Path $repoRoot2 'tools\toolchain.manifest.json'
+    if (-not (Test-Path -LiteralPath $mf2)) {
+        Add-Result 'FAIL' '仓库根缺 tools\toolchain.manifest.json：工具缺了没有回源账本，只能手工往目录里塞文件（执行者约束 §22 / R34）'
+    } else {
+        $bad2 = @()
+        $man = $null
+        try { $man = Get-Content -LiteralPath $mf2 -Raw -Encoding UTF8 | ConvertFrom-Json }
+        catch { $bad2 += '清单不是合法 JSON' }
+        if ($null -ne $man) {
+            $items2 = @($man.items)
+            if ($items2.Count -eq 0) { $bad2 += 'items 为空' }
+            $hosts2 = @($man.officialHosts)
+            if ($hosts2.Count -eq 0) { $bad2 += 'officialHosts 为空' }
+            foreach ($it in $items2) {
+                $tag = '[' + $it.id + ']'
+                if (-not $it.id) { $bad2 += '有项目缺 id' }
+                if (-not $it.url) {
+                    $bad2 += ($tag + ' 缺 url')
+                } else {
+                    $u = $null
+                    try { $u = [uri]$it.url } catch { }
+                    if ($null -eq $u -or $u.Scheme -ne 'https') {
+                        $bad2 += ($tag + ' url 不是 https')
+                    } elseif ($hosts2 -notcontains $u.Host) {
+                        $bad2 += ($tag + ' 域名不在 officialHosts：' + $u.Host)
+                    }
+                }
+                if ($it.sha256 -notmatch '^[0-9a-f]{64}$') { $bad2 += ($tag + ' sha256 不是 64 位小写十六进制') }
+                if (-not $it.size -or [int64]$it.size -le 0) { $bad2 += ($tag + ' 缺 size') }
+                if (-not $it.target) { $bad2 += ($tag + ' 缺 target') }
+                if (@($it.probes).Count -eq 0) { $bad2 += ($tag + ' 缺 probes') }
+            }
+        }
+        if ($bad2.Count -gt 0) {
+            Add-Result 'FAIL' ('工具清单不合规：' + (($bad2 | Select-Object -First 5) -join '；') + '（执行者约束 §22 / R34）')
+        } else {
+            Add-Result 'OK' ('工具清单合规：' + @($man.items).Count + ' 项，地址只收官方域名，每项带 size / sha256 / target / probes')
+        }
+
+        $entry2 = Join-Path $repoRoot2 'tools\build.ps1'
+        if (Test-Path -LiteralPath $entry2) {
+            $bt2 = [IO.File]::ReadAllText($entry2)
+            $lack2 = @()
+            if ($bt2 -notmatch '\[switch\]\$FetchMissing') { $lack2 += '-FetchMissing' }
+            if ($bt2 -notmatch 'toolchain\.manifest\.json') { $lack2 += '读清单' }
+            if ($lack2.Count -gt 0) {
+                Add-Result 'FAIL' ('tools\build.ps1 缺工具补齐能力：' + ($lack2 -join ' / ') + '；本地缺工具时就只能手工装（执行者约束 §22 / R34）')
+            } else {
+                Add-Result 'OK' 'tools\build.ps1 能按清单补齐（-FetchMissing），工具缺了不用手工装'
+            }
+        }
+
+        $hitDl = @()
+        $psCands2 = @(Get-ChildItem -LiteralPath $repoRoot2 -Recurse -File -Filter *.ps1 -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -notmatch '\\\.git\\|\\dist\\|\\build\\|\\out\\' -and $_.Name -notin @('build.ps1', 'build-apk.ps1', 'check.ps1', 'selftest-check.ps1') })
+        foreach ($pf in $psCands2) {
+            $pt = [IO.File]::ReadAllText($pf.FullName)
+            $hasDl = ($pt -match 'Invoke-WebRequest|DownloadFile|Start-BitsTransfer')
+            $hasZip = ($pt -match 'Expand-Archive|ExtractToDirectory|ZipFile\]::Extract')
+            if ($hasDl -and $hasZip) { $hitDl += $pf.FullName.Substring($repoRoot2.Length + 1) }
+        }
+        if ($hitDl.Count -gt 0) {
+            Add-Result 'FAIL' ('另起一套取工具的手：' + (($hitDl | Select-Object -First 5) -join '、') + '；下载与解压只许在 tools\build.ps1（执行者约束 §22 / R34）')
+        } else {
+            Add-Result 'OK' '取工具只有一处：其它脚本没有「下载 + 解压」组合'
+        }
+
+        $inRepo = @()
+        foreach ($n in @('android-14', 'android-34', 'android-ndk-r27c', 'jdk-17.0.21.1+2')) {
+            if (Test-Path -LiteralPath (Join-Path $repoRoot2 $n)) { $inRepo += $n }
+        }
+        $infl2 = @(Get-ChildItem -LiteralPath $repoRoot2 -Recurse -Directory -Filter '.inflate_*' -ErrorAction SilentlyContinue)
+        if ($infl2.Count -gt 0) { $inRepo += '.inflate_*' }
+        if ($inRepo.Count -gt 0) {
+            Add-Result 'FAIL' ('仓库里躺着工具本体：' + ($inRepo -join '、') + '；工具与缓存必须在仓库外，仓库只放清单（执行者约束 §22 / R34）')
+        } else {
+            Add-Result 'OK' '仓库里没有工具本体与解压残渣，只放清单'
         }
     }
 }
