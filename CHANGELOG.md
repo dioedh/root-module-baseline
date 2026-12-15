@@ -6,6 +6,15 @@
 
 ## 2026-12-16
 
+- **新增 R32 + `执行者约束.md` §20：编译只走统一入口，AI 调得动才算数**
+  - 起因：`build.ps1` 有了，但没有规范说"谁必须用它、怎么用、什么样算编对了"，换一个对话进来照样自己拼 `aapt2/d8/apksigner`。
+  - 检索（§3.3，借鉴重写）：机器可读的构建契约（preflight + 单 JSON + 退出码 + 产物摘要）在 GitHub Actions runner、`cargo --message-format=json`、`docker build --progress=plain` 里是通行做法，无单一仓库可搬，按约定自写。
+  - 落地：`执行者约束.md` §20（唯一入口、依赖清单、三步调用、正确性只证明"包合规"、超时与并发、只编译不装机不上传）；`发布规范.md` R32（机器判据）；`AGENTS.md` 常用命令首行加预检与编译。
+  - 判据：`check.ps1` 第 30 段查三件——入口在位、`-Json/-PreflightOnly/退出码` 契约齐全、非 `build*.ps1` 不许造包。
+  - 改判据时踩到的真问题：第一版把 `IO.Compression.ZipFile` 整类当"手写打包"，结果误报 `deploy.ps1:97` —— 它用 `OpenRead` 读已知 zip 做校验，是读不是写。已改为只认造包写入，`OpenRead` 行跳过。
+  - 探针：`selftest-check.ps1` 加第 16 个探针（建 stub 入口 + `bad-pack.ps1`），16 探针 0 漏检。
+  - 影响面：`模块基线\tools\check.ps1`、`tools\selftest-check.ps1` 改了，模块要跟就各自拷一份；两条线 `build.ps1` 零改动。
+
 - **新增 `tools\build.ps1`：统一编译入口，AI 可直接调用**
   - 起因：两条线的 `build.ps1` 输出是给人看的中文日志，失败只抛一句 `throw`。AI 调一次得自己猜"成没成、包在哪、缺不缺工具链"。
   - 检索（§3.3，借鉴重写，不搬代码）：`--json` 单对象到 stdout、进度走 stderr、退出码表达成败、先 `--dry-run` 再真跑，是 TeamCity CLI、BWorlds CLI、Ovellum、`claude -p --output-format json` 共用的一套约定。

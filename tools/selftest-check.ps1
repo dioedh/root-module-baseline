@@ -102,6 +102,15 @@ description=standalone
 "@
             Set-Content -LiteralPath $mp -Value $txt -Encoding utf8
             Set-Content -LiteralPath (Join-Path $mod '.upload-baseline') -Value '990' -Encoding ascii
+        } },
+    @{ Name = '编译入口手工打包'; Expect = '绕过统一入口手工打包'; Setup = {
+            param($mod, $top)
+            New-Item -ItemType Directory -Force -Path (Join-Path $top 'tools') > $null
+            # 统一入口按契约装好（不然先被"缺入口"拦下，测不到手写打包这一支）
+            $stub = "param([switch]`$Json, [switch]`$PreflightOnly)`n`$overallExit = 0`nexit `$overallExit"
+            Set-Content -LiteralPath (Join-Path $top 'tools\build.ps1') -Value $stub -Encoding utf8
+            $bp = "Compress-Archive -Path (Join-Path `$PWD '*') -DestinationPath (Join-Path `$PWD 'x.zip')"
+            Set-Content -LiteralPath (Join-Path $top 'tools\bad-pack.ps1') -Value $bp -Encoding utf8
         } }
 )
 

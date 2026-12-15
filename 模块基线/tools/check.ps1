@@ -1136,7 +1136,7 @@ if ($null -eq $selfTest) {
 } else {
     $stTxt = [IO.File]::ReadAllText($selfTest)
     $miss = @()
-    foreach ($k in @('零引用', 'shell 语法', '单实例', 'IPv6', '卸载', '套层', '逆序', '.tmp_', 'Start-Sleep', '产物留存')) {
+    foreach ($k in @('零引用', 'shell 语法', '单实例', 'IPv6', '卸载', '套层', '逆序', '.tmp_', 'Start-Sleep', '产物留存', '编译入口')) {
         if ($stTxt -notmatch [regex]::Escape($k)) { $miss += $k }
     }
     if ($miss.Count -gt 0) {
@@ -1201,6 +1201,55 @@ foreach ($f in $devPs) {
     }
 }
 if ($devBad -eq 0) { Add-Result 'OK' '设备命令统一走 base64 通道，没有引号/变量/重定向直传' }
+# 30) 编译入口唯一（R32）
+#     每个模块各有一套 build.ps1 是正常的（各线各管各的工具链），
+#     但不许在第三处再长出手写打包：那样 AI 出包就绕开了 preflight、退出码和 SHA256，
+#     失败时只能靠猜。这里只查三件：统一入口在不在、契约参数在不在、非 build 脚本有没有造包。
+#     造包 ≠ 读包：deploy.ps1 用 OpenRead 校验已知 zip 属于读取，不算打包。
+$entryPat = 'Compress-Archive|CreateEntryFromFile|ZipArchiveMode\]::(Create|Update)|::Open\([^)]*Update'
+$repoRoot2 = $null
+$d5 = Get-Item -LiteralPath $Root
+for ($k = 0; $k -lt 4 -and $null -ne $d5; $k++) {
+    if (Test-Path -LiteralPath (Join-Path $d5.FullName '发布规范.md')) { $repoRoot2 = $d5.FullName; break }
+    $d5 = $d5.Parent
+}
+if ($null -eq $repoRoot2 -or -not (Test-Path -LiteralPath (Join-Path $repoRoot2 'tools'))) {
+    Add-Result 'OK' '没找到仓库根 tools\（模块单独拷出去时正常），跳过编译入口对账'
+} else {
+    $entry = Join-Path $repoRoot2 'tools\build.ps1'
+    if (-not (Test-Path -LiteralPath $entry)) {
+        Add-Result 'FAIL' '仓库根缺 tools\build.ps1：编译没有统一入口，AI 只能自己拼工具链、自己猜成败（执行者约束 §20 / R32）'
+    } else {
+        $et = [IO.File]::ReadAllText($entry)
+        $lack = @()
+        if ($et -notmatch '\[switch\]\$Json') { $lack += '-Json' }
+        if ($et -notmatch 'PreflightOnly') { $lack += '-PreflightOnly' }
+        if ($et -notmatch 'exit \$overallExit') { $lack += '退出码' }
+        if ($lack.Count -gt 0) {
+            Add-Result 'FAIL' ('tools\build.ps1 契约不全，缺：' + ($lack -join ' / ') + '；AI 调不动它（执行者约束 §20）')
+        } else {
+            Add-Result 'OK' 'tools\build.ps1 在位，-PreflightOnly / -Json / 退出码契约齐全'
+        }
+        $hitPack = @()
+        $cands = @(Get-ChildItem -LiteralPath $repoRoot2 -Recurse -File -Filter *.ps1 -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -notmatch '\\\.git\\|\\dist\\|\\build\\|\\out\\' -and $_.Name -notin @('build.ps1', 'build-apk.ps1', 'check.ps1', 'selftest-check.ps1') })
+        foreach ($pf in $cands) {
+            $plns = [IO.File]::ReadAllText($pf.FullName) -split "`n"
+            for ($j = 0; $j -lt $plns.Count; $j++) {
+                if ($plns[$j] -match '^\s*#') { continue }
+                if ($plns[$j] -match 'OpenRead') { continue }
+                if ($plns[$j] -match $entryPat) {
+                    $hitPack += ($pf.FullName.Substring($repoRoot2.Length + 1) + ':' + ($j + 1))
+                }
+            }
+        }
+        if ($hitPack.Count -gt 0) {
+            Add-Result 'FAIL' ('绕过统一入口手工打包：' + (($hitPack | Select-Object -First 5) -join '、') + '；出包只许走 build.ps1 或 tools\build.ps1（执行者约束 §20 / R32）')
+        } else {
+            Add-Result 'OK' '造包只在 build.ps1 里：其它脚本没有压缩写入，只有 build 脚本能出包'
+        }
+    }
+}
 # 28) 输出
 $out | ForEach-Object { Write-Output $_ }
 Write-Output ("--- 检查结束: {0} 项失败, {1} 项警告 ---" -f $script:fail, $script:warn)
