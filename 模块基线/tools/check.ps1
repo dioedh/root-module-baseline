@@ -1065,13 +1065,44 @@ $bashismRules = @(
     @{ Re = '\becho\s+-e\b'; Desc = 'echo -e（mksh/ash 行为不一致）' },
     @{ Re = '\s&>'; Desc = '&> 合并重定向（sh 用 >file 2>&1）' }
 )
+# 屏蔽引号程序体与字符串：awk 程序多在单引号内且常跨行（awk 的 == / function 是合法
+# 语法，不是 shell bashism），标记串里的 <<< 在双引号内也不是 here-string。按引号状态机
+# 逐字符扫描、状态跨行延续，引号内替换成等长空格后再跑黑名单；引号外的 shell 比较符/
+# 关键字原样保留，真 bashism 仍能命中。
+function Mask-Quoted([string[]]$lines) {
+    $inS = $false; $inD = $false
+    $masked = New-Object System.Collections.Generic.List[string]
+    foreach ($line in $lines) {
+        if ($line -match '^\s*#') { $masked.Add($line); continue }
+        $sb = New-Object System.Text.StringBuilder $line.Length
+        for ($c = 0; $c -lt $line.Length; $c++) {
+            $ch = $line[$c]
+            if ($inS) {
+                if ($ch -eq "'") { $inS = $false }
+                [void]$sb.Append(' ')
+            } elseif ($inD) {
+                if ($ch -eq '\') { [void]$sb.Append(' '); if ($c + 1 -lt $line.Length) { $c++; [void]$sb.Append(' ') } }
+                elseif ($ch -eq '"') { $inD = $false; [void]$sb.Append(' ') }
+                else { [void]$sb.Append(' ') }
+            } else {
+                if ($ch -eq "'") { $inS = $true; [void]$sb.Append(' ') }
+                elseif ($ch -eq '"') { $inD = $true; [void]$sb.Append(' ') }
+                else { [void]$sb.Append($ch) }
+            }
+        }
+        $masked.Add($sb.ToString())
+    }
+    return $masked
+}
 $bashBad = 0
 foreach ($f in $shFiles) {
     $blines = [IO.File]::ReadAllLines($f.FullName)
+    $maskLines = Mask-Quoted $blines
     for ($bi = 0; $bi -lt $blines.Count; $bi++) {
         if ($blines[$bi] -match '^\s*#') { continue }
+        $mask = $maskLines[$bi]
         foreach ($rule in $bashismRules) {
-            if ($blines[$bi] -match $rule.Re) {
+            if ($mask -match $rule.Re) {
                 $bashBad++
                 Add-Result 'FAIL' ("shell 方言不兼容: " + $f.FullName.Substring($Root.Length + 1) + ':' + ($bi + 1) + " → " + $rule.Desc)
             }

@@ -116,6 +116,11 @@ description=standalone
             param($mod)
             Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'if [ "$a" == "b" ]; then' -Encoding utf8
         } },
+    @{ Name = 'awk 程序体不误伤'; ExpectNot = 'shell 方言不兼容'; Setup = {
+            param($mod)
+            $line = '_x=$(awk ''function h(c){return c} $2=="REDIRECT"{print $1}'' /proc/net/tcp 2>/dev/null)'
+            Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value $line -Encoding utf8
+        } },
     @{ Name = '世界可写权限位'; Expect = '世界可写'; Setup = {
             param($mod)
             Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'chmod 777 "$X" 2>/dev/null' -Encoding utf8
@@ -145,14 +150,20 @@ foreach ($p in $probes) {
         # 有的探针要动仓库级文件（变更记录），有的要动模块目录，两个参数都传
         & $p.Setup $modDir $tmp
         $out = (& $psExe -NoProfile -File $Check -Root $modDir 2>&1) -join "`n"
-        $hit = $out -match [regex]::Escape($p.Expect)
-        $res.Add([pscustomobject]@{ 探针 = $p.Name; 结果 = $(if ($hit) { '命中' } else { '漏检' }); 期望 = $p.Expect })
+        if ($p.ContainsKey('ExpectNot')) {
+            # 负向探针：期望判据放行这段（如 awk 程序体），若仍被点名即误伤。
+            $badHit = $out -match [regex]::Escape($p.ExpectNot)
+            $res.Add([pscustomobject]@{ 探针 = $p.Name; 结果 = $(if ($badHit) { '误伤' } else { '放行' }); 期望 = "放行:$($p.ExpectNot)" })
+        } else {
+            $hit = $out -match [regex]::Escape($p.Expect)
+            $res.Add([pscustomobject]@{ 探针 = $p.Name; 结果 = $(if ($hit) { '命中' } else { '漏检' }); 期望 = $p.Expect })
+        }
     } finally {
         if (-not $Keep) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
 
 $res | ForEach-Object { Write-Output ("  [{0}] {1}  期望命中: {2}" -f $_.结果, $_.探针, $_.期望) }
-$miss = @($res | Where-Object { $_.结果 -ne '命中' })
+$miss = @($res | Where-Object { $_.结果 -eq '漏检' -or $_.结果 -eq '误伤' })
 Write-Output ("--- 自检结束: {0} 个探针, {1} 个漏检 ---" -f $res.Count, $miss.Count)
 if ($miss.Count -gt 0) { exit 1 } else { exit 0 }
