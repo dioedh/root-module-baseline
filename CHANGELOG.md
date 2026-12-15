@@ -18,6 +18,15 @@
   - 索引：`大纲.md` 第 2.1 节模板表新增一行。
   - 验证：`sh -n` 四个脚本全通过；文件均 LF 无 BOM。
 
+- **补 Chrome / Chromium 线：`chrome-win.ps1`（策略，不弹窗）、`chrome-nss.sh`（Linux NSS）**
+  - 事实依据（官方文档，非推测）：Chromium 在 Android 走 `X509Util` → 平台 `TrustManagerImpl`，读 Android 系统库；Windows / macOS 的 Chrome Certificate Verifier 明确消费系统证书库里的本地根；Linux 用 NSS 共享库，M146 起默认 `$HOME/.local/share/pki/nssdb`，老库 `$HOME/.pki/nssdb` 存在时优先沿用。
+  - 做法一：`chrome-win.ps1` 默认写策略 `CACertificates`（字符串列表，每项 base64(DER)），只碰注册表，不写系统证书库，因此不触发系统确认窗口；`-Method SystemStore` 保留给「要全系统信任」的场景，并在文档里明说会弹一次 Windows 确认。
+  - 做法二：`chrome-nss.sh` 按库存在性选路径，`certutil -A -t "C,,"` 导入，导入前先删同名昵称保证幂等。
+  - 修复记录：`chrome-win.ps1` 初版解析 `certutil -dump` 的文本，中文系统输出为「主题:」「证书哈希(sha1):」且控制台 GBK，正则按英文字段名匹配全部抓空，导入直接失败。改为用 .NET 读证书、用 `X509Store` 回读校验，`certutil` 只保留静默 add/del；PEM 输入另导出临时 DER 再导入，绕开 certutil 对 PEM 返回 `ERROR_CANCELLED` 的问题。
+  - 已知限制：`CACertificates` 在 Chrome 侧支持较新，写完须在 `chrome://policy` 确认；QUIC 连接只采纳「取消信任」，本地 CA 在 HTTP/3 上不生效。
+  - 验证：策略模式在临时注册表键上跑通「写入 → 幂等不重复 → 撤销 → 键清空」，真实 Chrome 策略键与 `Cert:\CurrentUser\Root` 全程零写入；PEM / DER 两种输入均通过。
+  - 索引：`大纲.md` 第 2.1 节模板表该行补上两个浏览器脚本。
+
 ## 2026-12-15
 
 - **LSP 线没有合法同步入口（R24 对它等于空文）；run-3x 默认根指错**

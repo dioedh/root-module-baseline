@@ -1,6 +1,6 @@
 # CA 证书模板（生成 + 装进系统信任库）
 
-给需要「自己签一张 CA、让设备信任它」的模块准备的起手式。四个脚本各自独立，按 Android 版本取用，不要全拷。
+给需要「自己签一张 CA、让设备信任它」的模块准备的起手式。六个脚本各自独立，按 Android 版本和浏览器取用，不要全拷。
 
 **先确认该不该用。** 这张 CA 只解决「设备信任」，不解决证书固定（SSL Pinning）。目标 App 自己钉了公钥或走 QUIC/HTTP3 的，装上 CA 一样连不上——那是应用侧校验，系统库管不到。
 
@@ -12,6 +12,8 @@
 | `ca-install.sh` | 电脑或设备 | 把一张或多张证书规范化、算出系统库文件名、落到目标目录 |
 | `certs-to-system.sh` | 模块 `post-fs-data.sh` 阶段 | Android 7–13：系统原库 + 用户证书合并进模块 overlay |
 | `certs-to-apex.sh` | 模块 `service.sh` 阶段 | Android 14+：把合并后的库 bind 进 conscrypt APEX 和已运行进程 |
+| `chrome-win.ps1` | Windows | 让 Chrome / Edge / Chromium 信任该 CA：默认写 `CACertificates` 策略，不弹窗、不动系统库 |
+| `chrome-nss.sh` | Linux | 让 Chrome / Chromium 信任该 CA：写 NSS 共享库（`certutil`） |
 
 ## 适用版本
 
@@ -53,6 +55,25 @@ openssl x509 -in /system/etc/security/cacerts/<hash>.0 -noout -subject
 ls -l /apex/com.android.conscrypt/cacerts | head
 ```
 
+## Chrome / Chromium 这条线
+
+Chrome 基于 Chromium，证书验证用的是 Chromium 的 Chrome Certificate Verifier；但**本地根从哪读，各平台不同**，这是最容易搞错的一处：
+
+| 平台 | Chrome 读的本地根 | 怎么用本模板 |
+|---|---|---|
+| Android | Android 系统信任库（Chromium 的 `X509Util` 走平台 `TrustManagerImpl`） | `certs-to-system.sh` / `certs-to-apex.sh`，装完强杀 Chrome 再开 |
+| Windows | 系统证书库的「受信任的根」；也可用策略 `CACertificates` | `chrome-win.ps1`，默认写策略、不弹窗 |
+| Linux | NSS 共享库，不是系统 `ca-certificates` | `chrome-nss.sh` |
+
+四个必须知道的点：
+
+- **QUIC 不吃本地 CA。** 官方 FAQ 写明：对 QUIC 连接，只采纳「取消信任」，不采纳「新增信任」。也就是说走 HTTP/3 时，本地装的 CA 不生效。要它生效得让连接回落 TCP（策略 `QuicAllowed=false`，或关掉 QUIC）。
+- **Chrome 105 之后的 Root Store 不影响本地根。** Chrome 用自己的根库管的是公开 CA；本地/企业根仍从系统证书库读（官方 FAQ 列出 Windows 两个库的具体位置）。所以装系统证书对 Chrome 依然有效。
+- **策略有版本门槛。** `CACertificates` 在 Edge 是稳定策略，Chrome 侧支持较新。写完打开 `chrome://policy` 看是否显示 `CACertificates = OK`；没显示就是该版本不认，退回 `-Method SystemStore`。
+- **别把系统库当默认。** 往 Windows 受信任根写，系统必然弹一次安全确认窗口，脚本绕不过。脚本默认走策略就是为了不弹窗；`-Method SystemStore` 必须显式指定。
+
+Linux 侧路径也在变：M146 起默认 `$HOME/.local/share/pki/nssdb`，但老库 `$HOME/.pki/nssdb` 存在时 Chromium 会优先用老库。`chrome-nss.sh` 按「存在哪个用哪个」选，不写死。
+
 ## 常见失败
 
 - **装上没生效**：90% 是文件名不是 `<hash_old>.0`，或塞的是 DER。
@@ -60,6 +81,8 @@ ls -l /apex/com.android.conscrypt/cacerts | head
 - **SELinux 拦挂载**：overlay 目录要 `u:object_r:system_file:s0`。脚本里 `chcon` 失败就直接判定注入不成功，别只看 `mount` 有没有返回 0。
 - **注入后老进程仍不认**：bind mount 只影响新起的进程。已在跑的进程要逐个 `nsenter` 进它的 mount namespace 补挂，脚本里的 `ps -o PID -P` 就是干这个。
 - **Firefox 不受影响**：Firefox 用自带 NSS 库（`cert9.db`），根本不读系统库。要它认，得走 `policies.json` 的 `Certificates.Install`，或把 `security.enterprise_roots.enabled` 设为 `true`。这是另一条线，不在本模板覆盖范围内。
+- **Chrome 装完没反应**：Android 上装系统库后要强杀 Chrome 再开；Windows 策略模式下先看 `chrome://policy`，策略没被识别就换 `-Method SystemStore`；另外确认目标域名没走 HTTP/3。
+- **一装证书就弹窗关不掉**：那是 Windows 往「受信任的根」写入时的系统确认，属于系统行为。用策略模式可完全避开；弹窗本身点「否」即取消，不会残留证书。
 - **改了证书不刷新**：删掉旧 `<hash>.0` 再重启。先清后拷的顺序写在脚本里了，别反过来。
 
 ## 来源与许可
