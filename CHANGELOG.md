@@ -6,6 +6,14 @@
 
 ## 2026-12-15
 
+- **LSP 线没有合法同步入口（R24 对它等于空文）；run-3x 默认根指错**
+  - 现象 1：`modules\fx-abdm` 是 LSPosed 模块，`tools\check.ps1` 停在套件 3，LSP 骨架已是 5。`sync-to-module.ps1` 因目标没有 `module.prop` 直接 throw，手工 Copy-Item 又被 R24 明令禁止——这条线没有可走的同步路径，只能放着落后。
+  - 改法 1：`sync-to-module.ps1` 增加 `-Line auto|zip|lsp`，与 zip 线共用同一个入口（R24 只认这一个脚本，不再抄第二份）。auto 看目标 `tools\check.ps1` 首行是否 `# LSP骨架`；LSP 线骨架取 `LSP骨架`，目标按 Xposed 工程特征认（`AndroidManifest.xml` / `xposed_init` / `tools` 任一存在），`build.ps1` 差异比对只对 zip 线执行。
+  - 验证 1：`fx-abdm` 由 check 3 / verify 3 同步到 5 / 6，`[LSP检查] fx-abdm 全部通过`；zip 线 `autoegress` DryRun 仍判 `线别 zip（Magisk/KSU）`、骨架指向 `模块基线`，未受影响。
+  - 现象 2：`tools\run-3x.ps1` 默认 `-Root` 取仓库根，而 `check.ps1` 在 `模块基线\tools` 下，不带参数直接抛「缺少 D:\...\tools\check.ps1」，三遍校验等于跑不起来。
+  - 改法 2：默认根改为自动探测——仓库根若有 `tools\check.ps1` 就用它，否则依次试 `模块基线`、`LSP骨架`。
+  - 验证 2：不带 `-Root` 直跑，`第 1/2/3 遍：静态 0 失败 / 1 警告`，`三遍检测通过：3 遍结果一致，无 FAIL`。
+  - 文档：`执行者约束.md` §10、`发布规范.md` R24、`大纲.md` 的工具说明/工具表/run-3x 用法同步为"两条线同一入口""默认根自动探测"。
 - **⑧ 上传提醒与 ⑦ 套件比对被错挂进「索引对账」分支，独立模块上整段不执行**
   - 现象：模块单独一个 git、根目录没有 `大纲.md` 时，`检查结束` 里永远不出现"已升 N 个版本未上传仓库"，本模块基线 82 → versionCode 90 差 8 也一声不响。
   - 根因：`check.ps1` 第 741–923 行把「依赖 大纲.md 的索引对账」（①②③④⑤⑥）和「跟索引无关的判据」（⑦⑧）捆在同一个 `if ($null -eq $idxPath) {} else {}` 里，`$repoRoot` 也只在 else 内定义。索引不在 → else 整段跳过 → ⑦⑧ 陪葬，且没有任何提示。

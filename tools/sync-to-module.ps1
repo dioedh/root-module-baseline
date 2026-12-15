@@ -13,6 +13,11 @@
     只同步共享脚本，不碰模块私有内容：`check.local.ps1`、`module.prop`、`verify.sh`、
     `common\`、`webroot\`、`bin\` 一律不在白名单里。
 
+    两条骨架线共用本工具（R24 只认这一个入口，不许再抄第二个同步脚本）：
+      zip 线 → 骨架 `模块基线`，目标是 Magisk/KSU 模块（必须有 `module.prop`）；
+      LSP 线 → 骨架 `LSP骨架`，目标是 LSPosed 模块（没有 `module.prop`，按 Xposed 工程认）。
+    线别默认自动判：看目标模块 `tools\check.ps1` 首行是不是 `# LSP骨架`。
+
     编码按扩展名归一：`.ps1` → UTF-8 BOM + CRLF；`.md` → UTF-8 无 BOM + LF。
 
 .PARAMETER Module
@@ -26,6 +31,9 @@
     `build.ps1` 故意不在默认里：模块常在它上面加私有阶段（例如先跑 src\build-src.ps1 重建二进制），
     整体覆盖会把私有阶段抹掉，打出来的包带着旧二进制。要同步 build.ps1 必须用 -Files 显式点名。
 
+.PARAMETER Line
+    骨架线：`auto`（默认，看目标模块 check.ps1 首行）/ `zip` / `lsp`。
+
 .PARAMETER DryRun
     只打印计划，不写文件。
 
@@ -38,6 +46,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Module,
     [string]$From = '',
     [string[]]$Files = @('tools\check.ps1', 'tools\verify.ps1'),
+    [ValidateSet('auto', 'zip', 'lsp')][string]$Line = 'auto',
     [switch]$DryRun
 )
 
@@ -54,22 +63,44 @@ function Say([string]$level, [string]$msg) {
 }
 
 # ---- 1. 定位骨架与目标 ----
+# 线别判定：显式给 -Line 就用它；auto 时看目标模块 check.ps1 首行（LSP 线套件首行是 `# LSP骨架`）。
+$script:line = $Line
+if ($script:line -eq 'auto') {
+    $script:line = 'zip'
+    $probe = Join-Path $Module 'tools\check.ps1'
+    if (Test-Path -LiteralPath $probe -PathType Leaf) {
+        $first = Get-Content -LiteralPath $probe -TotalCount 1 -ErrorAction SilentlyContinue
+        if ($first -match 'LSP') { $script:line = 'lsp' }
+    }
+}
+$skelName = if ($script:line -eq 'lsp') { 'LSP骨架' } else { '模块基线' }
+
 if ([string]::IsNullOrWhiteSpace($From)) {
     $d = Get-Item -LiteralPath $PSScriptRoot
     for ($i = 0; $i -lt 4 -and $null -ne $d; $i++) {
-        $cand = Join-Path $d.FullName '模块基线'
+        $cand = Join-Path $d.FullName $skelName
         if (Test-Path -LiteralPath (Join-Path $cand 'tools\check.ps1')) { $From = $cand; break }
         $d = $d.Parent
     }
 }
-if (-not $From -or -not (Test-Path -LiteralPath $From)) { throw '找不到骨架目录，用 -From 指定（应包含 tools\check.ps1）' }
+if (-not $From -or -not (Test-Path -LiteralPath $From)) { throw "找不到 $skelName 骨架目录，用 -From 指定（应包含 tools\check.ps1）" }
 $skel = (Resolve-Path -LiteralPath $From).Path
+if ((Split-Path $skel -Leaf) -match 'LSP') { $script:line = 'lsp' }
 
 if (-not (Test-Path -LiteralPath $Module)) { throw "目标模块不存在：$Module" }
 $mod = (Resolve-Path -LiteralPath $Module).Path
 if ($mod.TrimEnd('\') -eq $skel.TrimEnd('\')) { throw '目标和骨架是同一个目录，拒绝执行' }
-if (-not (Test-Path -LiteralPath (Join-Path $mod 'module.prop'))) { throw "目标不像模块（没有 module.prop）：$mod" }
+if ($script:line -eq 'lsp') {
+    # LSP 模块没有 module.prop，按 Xposed 工程特征认
+    $isXposed = (Test-Path -LiteralPath (Join-Path $mod 'AndroidManifest.xml')) -or
+                (Test-Path -LiteralPath (Join-Path $mod 'xposed_init')) -or
+                (Test-Path -LiteralPath (Join-Path $mod 'tools'))
+    if (-not $isXposed) { throw "目标不像 LSP 模块（没有 AndroidManifest.xml / xposed_init / tools）：$mod" }
+} else {
+    if (-not (Test-Path -LiteralPath (Join-Path $mod 'module.prop'))) { throw "目标不像模块（没有 module.prop）：$mod" }
+}
 
+Write-Output ("线别 " + $(if ($script:line -eq 'lsp') { 'LSP（LSPosed）' } else { 'zip（Magisk/KSU）' }))
 Write-Output "骨架 $skel"
 Write-Output "模块 $mod"
 if ($DryRun) { Write-Output '--- DryRun：只打印，不写文件 ---' }
@@ -135,7 +166,7 @@ foreach ($rel in $Files) {
 # 不判哈希相等——模块多一段私有阶段是对的，不该被当成差异报警。
 $sb = Join-Path $skel 'build.ps1'
 $mb = Join-Path $mod 'build.ps1'
-if ((Test-Path -LiteralPath $sb -PathType Leaf) -and (Test-Path -LiteralPath $mb -PathType Leaf) -and ($Files -notcontains 'build.ps1')) {
+if ($script:line -eq 'zip' -and (Test-Path -LiteralPath $sb -PathType Leaf) -and (Test-Path -LiteralPath $mb -PathType Leaf) -and ($Files -notcontains 'build.ps1')) {
     $mbText = [IO.File]::ReadAllText($mb)
     $markers = @('-Bump', '$inModule', '$doBump', 'build-info.txt', 'versionCode=$code')
     $missing = @($markers | Where-Object { -not $mbText.Contains($_) })

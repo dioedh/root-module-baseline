@@ -8,7 +8,16 @@ param(
     [switch]$NoVerify
 )
 $ErrorActionPreference = 'Stop'
-if ([string]::IsNullOrWhiteSpace($Root)) { $Root = Split-Path -Parent $PSScriptRoot }
+if ([string]::IsNullOrWhiteSpace($Root)) {
+    # 默认根要能自己找到套件：仓库根没有 tools\check.ps1，check/verify 在 模块基线 或 LSP骨架 里。
+    $guess = Split-Path -Parent $PSScriptRoot
+    if (-not (Test-Path -LiteralPath (Join-Path $guess 'tools\check.ps1'))) {
+        foreach ($sub in @('模块基线', 'LSP骨架')) {
+            if (Test-Path -LiteralPath (Join-Path $guess ($sub + '\tools\check.ps1'))) { $guess = Join-Path $guess $sub; break }
+        }
+    }
+    $Root = $guess
+}
 $Root = (Resolve-Path -LiteralPath $Root).Path
 $psExe = (Get-Process -Id $PID).Path
 
