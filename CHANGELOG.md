@@ -11,6 +11,8 @@
   - 设备命令传递段的 shell 行识别原为 `\bshell\b`，变量拼接写法（`$adb -s <设备> shell "..."`）漏检。改为匹配 `adb` / `$adb` / `$S` 后跟可选 `-s <device>`、`@var` 再 `shell` 的形态。
   - 影响面：只改骨架 `模块基线\tools\check.ps1`，模块各自那份不自动同步；`selftest-check.ps1` 的 14 个反向探针仍全命中。
 
+- **`check.ps1` 第 23 段补一路 sh 探测（注册表）**：原来只认 PATH 里的 git 与 `Program Files\Git`，Git 装在非默认盘（本机 `D:\实用软件\Git`）时整段 shell 语法检查被静默跳过，报「本机没有 sh」——最贵的一类缺陷（语法错装到手机才暴露）等于没检。改为再读 `HKLM/HKCU\SOFTWARE\GitForWindows` 的 `InstallPath` 再找 `bin\sh.exe` / `usr\bin\sh.exe`。补后本机 20 个 `.sh` 全部 `sh -n` 通过。
+
 ## 2026-12-13
 
 - **新增 §19 设备侧命令传递**：`adb shell` 到设备要过 PowerShell / adb 参数 / sh / su 四层，引号、`$`、重定向、heredoc 必被其中一层吃掉，表现是"打印成功但没执行"。

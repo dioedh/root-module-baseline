@@ -1,4 +1,4 @@
-﻿# 模块基线 · 打包前静态检查
+# 模块基线 · 打包前静态检查
 # suite: 25
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
@@ -998,6 +998,19 @@ if ($gitCmd) {
 if (-not $shExe) {
     foreach ($cand in @('C:\Program Files\Git\bin\sh.exe', 'C:\Program Files\Git\usr\bin\sh.exe', 'C:\Program Files (x86)\Git\bin\sh.exe')) {
         if (Test-Path -LiteralPath $cand) { $shExe = $cand; break }
+    }
+}
+# Git for Windows 装在非默认盘时 PATH 与 Program Files 都不命中（本机就是 D:\实用软件\Git），
+# 安装器把真实路径写在注册表 InstallPath 里，这一路比猜路径可靠。
+if (-not $shExe) {
+    foreach ($regKey in @('HKLM:\SOFTWARE\GitForWindows', 'HKLM:\SOFTWARE\WOW6432Node\GitForWindows', 'HKCU:\SOFTWARE\GitForWindows')) {
+        $instPath = $null
+        try { $instPath = (Get-ItemProperty -LiteralPath $regKey -ErrorAction Stop).InstallPath } catch { $instPath = $null }
+        if ([string]::IsNullOrWhiteSpace($instPath)) { continue }
+        foreach ($cand in @((Join-Path $instPath 'bin\sh.exe'), (Join-Path $instPath 'usr\bin\sh.exe'))) {
+            if (Test-Path -LiteralPath $cand) { $shExe = $cand; break }
+        }
+        if ($shExe) { break }
     }
 }
 if (-not $shExe) { $g2 = Get-Command sh -ErrorAction SilentlyContinue; if ($g2) { $shExe = $g2.Source } }
