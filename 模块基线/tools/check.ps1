@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 25
+# suite: 26
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -739,17 +739,33 @@ if ($null -eq $specPath) {
 #     ⑧ 升满 5 个版本没上传仓库就提醒（基线在模块目录 .upload-baseline）。
 #     索引不在（模块被单独拷出去）时整段跳过，不算失败。
 $idxPath = $null
+$repoRoot = $null
 $d3 = Get-Item -LiteralPath $Root
-for ($i = 0; $i -lt 4 -and $null -ne $d3; $i++) {
+for ($i = 0; $i -lt 5 -and $null -ne $d3; $i++) {
     $cand = Join-Path $d3.FullName '大纲.md'
-    if (Test-Path -LiteralPath $cand) { $idxPath = $cand; break }
+    if ((Test-Path -LiteralPath $cand) -and (Test-Path -LiteralPath (Join-Path $d3.FullName '模块基线\tools\check.ps1'))) {
+        $idxPath = $cand
+        $repoRoot = $d3.FullName
+        break
+    }
     $d3 = $d3.Parent
 }
+# 骨架根与索引解耦：索引可以没有（模块单独拷出去就没有），骨架 clone 用来做套件比对与骨架自身判定。
+# 顺序：同仓向上 → $env:MODULE_SKELETON → 固定 clone 候选路径，取第一个存在 模块基线\tools\check.ps1 的。
+if ($null -eq $repoRoot) {
+    $skelCands = @()
+    if ($env:MODULE_SKELETON) { $skelCands += $env:MODULE_SKELETON }
+    $skelCands += 'D:\工作流目录\模块开发基线'
+    $skelCands += (Join-Path $HOME 'root-module-baseline')
+    foreach ($sc in $skelCands) {
+        if ($sc -and (Test-Path -LiteralPath (Join-Path $sc '模块基线\tools\check.ps1'))) { $repoRoot = (Resolve-Path -LiteralPath $sc).Path; break }
+    }
+}
+# 注意：回退到的骨架 clone 只用于套件比对与骨架自身判定，不许顶替本模块的索引——索引只认从 $Root 向上搜到的那个。
 if ($null -eq $idxPath) {
     Add-Result 'OK' '未找到 大纲.md（模块单独拷出去时正常），跳过单一真源对账'
 } else {
     $idxText = [IO.File]::ReadAllText($idxPath, [Text.Encoding]::UTF8)
-    $repoRoot = Split-Path -Parent $idxPath
 
     # ① 索引复述了套件号：数字是副本，必然与脚本首行脱节
     $dupSuite = [regex]::Matches($idxText, '#\s*suite\s*:?\s*\d+')
@@ -864,63 +880,71 @@ if ($null -eq $idxPath) {
         Add-Result 'OK' '检测段没有 2 秒以上的空等'
     }
 
-    # ⑦ 模块的检测套件落后于骨架：落后就意味着新判据没进这个模块，等于那段规范对它不存在
-    $skCheck = Join-Path $repoRoot '模块基线\tools\check.ps1'
-    $myCheck = Join-Path $Root 'tools\check.ps1'
-    if ((Test-Path -LiteralPath $skCheck) -and (Test-Path -LiteralPath $myCheck) -and
-        ((Resolve-Path -LiteralPath $myCheck).Path -ne (Resolve-Path -LiteralPath $skCheck).Path)) {
-        $skN = 0
-        $myN = 0
-        $m1 = Select-String -LiteralPath $skCheck -Pattern '^# suite:\s*(\d+)' | Select-Object -First 1
-        if ($m1) { $skN = [int]$m1.Matches[0].Groups[1].Value }
-        $m2 = Select-String -LiteralPath $myCheck -Pattern '^# suite:\s*(\d+)' | Select-Object -First 1
-        if ($m2) { $myN = [int]$m2.Matches[0].Groups[1].Value }
-        if ($myN -lt $skN) {
-            Add-Result 'WARN' ("检测套件落后于骨架（模块 $myN / 骨架 $skN）：新判据没进这个模块，用 tools\sync-to-module.ps1 同步")
-        } elseif ($myN -gt $skN) {
-            Add-Result 'WARN' ("检测套件比骨架还新（模块 $myN / 骨架 $skN）：该把改动回抬骨架了")
-        } else {
-            $sameHash = (Get-FileHash -LiteralPath $skCheck -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $myCheck -Algorithm SHA256).Hash
-            if ($sameHash) {
-                Add-Result 'OK' "检测套件与骨架同步（$myN，内容一致）"
-            } else {
-                Add-Result 'WARN' "套件号相同（$myN），但 check.ps1 内容与骨架不同：模块那份被改过，新判据没进来；用 tools\sync-to-module.ps1 覆盖，私有判据放 check.local.ps1"
-            }
-        }
-    }
+}
 
-    # ⑧ 升了 5 个版本还没上传仓库：提醒不能靠人记，得有个数
-    #    基线写在模块目录的 .upload-baseline（上次上传时的 versionCode），由 tools\mark-uploaded.ps1 写入。
-    $mp = Join-Path $Root 'module.prop'
-    $isSkel = ($Root.TrimEnd('\') -eq (Join-Path $repoRoot '模块基线').TrimEnd('\'))
-    if ($isSkel) {
-        Add-Result 'OK' '骨架自身不做上传提醒（它随仓库一起传，版本不递增）'
-    } elseif (Test-Path -LiteralPath $mp) {
-        $curCode = 0
-        $mc = Select-String -LiteralPath $mp -Pattern '^\s*versionCode\s*=\s*(\d+)' | Select-Object -First 1
-        if ($mc) { $curCode = [int]$mc.Matches[0].Groups[1].Value }
-        $blf = Join-Path $Root '.upload-baseline'
-        if ($curCode -le 0) {
-            Add-Result 'OK' '没有 versionCode，跳过上传提醒'
-        } elseif (-not (Test-Path -LiteralPath $blf)) {
-            Add-Result 'WARN' ("没有上传基线（当前 versionCode $curCode）：跑一次 tools\mark-uploaded.ps1 记下起点，之后每升 5 个版本会提醒上传")
+# ⑦ 模块的检测套件落后于骨架：落后就意味着新判据没进这个模块，等于那段规范对它不存在
+$myCheck = Join-Path $Root 'tools\check.ps1'
+$skCheck = $null
+if ($repoRoot) { $skCheck = Join-Path $repoRoot '模块基线\tools\check.ps1' }
+if (-not ($skCheck -and (Test-Path -LiteralPath $skCheck))) {
+    if (Test-Path -LiteralPath $myCheck) {
+        Add-Result 'WARN' '找不到骨架 clone，套件比对做不了（设 $env:MODULE_SKELETON 指向骨架目录）：本模块有可能漏了新判据'
+    }
+} elseif ((Test-Path -LiteralPath $myCheck) -and
+    ((Resolve-Path -LiteralPath $myCheck).Path -ne (Resolve-Path -LiteralPath $skCheck).Path)) {
+    $skN = 0
+    $myN = 0
+    $m1 = Select-String -LiteralPath $skCheck -Pattern '^# suite:\s*(\d+)' | Select-Object -First 1
+    if ($m1) { $skN = [int]$m1.Matches[0].Groups[1].Value }
+    $m2 = Select-String -LiteralPath $myCheck -Pattern '^# suite:\s*(\d+)' | Select-Object -First 1
+    if ($m2) { $myN = [int]$m2.Matches[0].Groups[1].Value }
+    if ($myN -lt $skN) {
+        Add-Result 'WARN' ("检测套件落后于骨架（模块 $myN / 骨架 $skN）：新判据没进这个模块，用 tools\sync-to-module.ps1 同步")
+    } elseif ($myN -gt $skN) {
+        Add-Result 'WARN' ("检测套件比骨架还新（模块 $myN / 骨架 $skN）：该把改动回抬骨架了")
+    } else {
+        $sameHash = (Get-FileHash -LiteralPath $skCheck -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $myCheck -Algorithm SHA256).Hash
+        if ($sameHash) {
+            Add-Result 'OK' "检测套件与骨架同步（$myN，内容一致）"
         } else {
-            $base = 0
-            $bt = (Get-Content -LiteralPath $blf -Raw).Trim()
-            if ($bt -match '^\d+$') { $base = [int]$bt }
-            $gap = $curCode - $base
-            if ($base -le 0) {
-                Add-Result 'WARN' '上传基线文件内容不是数字，重跑 tools\mark-uploaded.ps1'
-            } elseif ($gap -ge 5) {
-                Add-Result 'WARN' ("已升 $gap 个版本未上传仓库（基线 $base → 当前 $curCode）：该把模块推上去了；推完跑 tools\mark-uploaded.ps1 记新基线")
-            } elseif ($gap -lt 0) {
-                Add-Result 'WARN' ("当前 versionCode $curCode 低于上传基线 $base：版本回退了，确认基线是否该重记")
-            } else {
-                Add-Result 'OK' ("距上次上传升了 $gap 个版本（基线 $base → 当前 $curCode，满 5 个提醒）")
-            }
+            Add-Result 'WARN' "套件号相同（$myN），但 check.ps1 内容与骨架不同：模块那份被改过，新判据没进来；用 tools\sync-to-module.ps1 覆盖，私有判据放 check.local.ps1"
         }
     }
 }
+
+# ⑧ 升了 5 个版本还没上传仓库：提醒不能靠人记，得有个数
+#    基线写在模块目录的 .upload-baseline（上次上传时的 versionCode），由 tools\mark-uploaded.ps1 写入。
+$mp = Join-Path $Root 'module.prop'
+$isSkel = $false
+if ($repoRoot) { $isSkel = ($Root.TrimEnd('\') -eq (Join-Path $repoRoot '模块基线').TrimEnd('\')) }
+if ($isSkel) {
+    Add-Result 'OK' '骨架自身不做上传提醒（它随仓库一起传，版本不递增）'
+} elseif (Test-Path -LiteralPath $mp) {
+    $curCode = 0
+    $mc = Select-String -LiteralPath $mp -Pattern '^\s*versionCode\s*=\s*(\d+)' | Select-Object -First 1
+    if ($mc) { $curCode = [int]$mc.Matches[0].Groups[1].Value }
+    $blf = Join-Path $Root '.upload-baseline'
+    if ($curCode -le 0) {
+        Add-Result 'OK' '没有 versionCode，跳过上传提醒'
+    } elseif (-not (Test-Path -LiteralPath $blf)) {
+        Add-Result 'WARN' ("没有上传基线（当前 versionCode $curCode）：跑一次 tools\mark-uploaded.ps1 记下起点，之后每升 5 个版本会提醒上传")
+    } else {
+        $base = 0
+        $bt = (Get-Content -LiteralPath $blf -Raw).Trim()
+        if ($bt -match '^\d+$') { $base = [int]$bt }
+        $gap = $curCode - $base
+        if ($base -le 0) {
+            Add-Result 'WARN' '上传基线文件内容不是数字，重跑 tools\mark-uploaded.ps1'
+        } elseif ($gap -ge 5) {
+            Add-Result 'WARN' ("已升 $gap 个版本未上传仓库（基线 $base → 当前 $curCode）：该把模块推上去了；推完跑 tools\mark-uploaded.ps1 记新基线")
+        } elseif ($gap -lt 0) {
+            Add-Result 'WARN' ("当前 versionCode $curCode 低于上传基线 $base：版本回退了，确认基线是否该重记")
+        } else {
+            Add-Result 'OK' ("距上次上传升了 $gap 个版本（基线 $base → 当前 $curCode，满 5 个提醒）")
+        }
+    }
+}
+
 # 22) 零引用与死代码（R26）
 #     死在仓库里的东西比死代码更贵：它不进包，永远不会报错，只会一直骗人。
 #     已出过的事：tools\diag_net.sh ~ diag_net5.sh 五个诊断脚本零引用；

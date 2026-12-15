@@ -86,6 +86,22 @@ $probes = @(
     @{ Name = '卸载不清数据'; Expect = '没看到清'; Setup = {
             param($mod)
             Set-Content -LiteralPath (Join-Path $mod 'uninstall.sh') -Value '#!/system/bin/sh\necho bye' -Encoding utf8
+        } },
+    @{ Name = '独立模块上传提醒'; Expect = '未上传仓库'; Setup = {
+            param($mod, $top)
+            $env:MODULE_SKELETON = $repo
+            if (Test-Path -LiteralPath (Join-Path $top '大纲.md')) { Remove-Item -LiteralPath (Join-Path $top '大纲.md') -Force }
+            $mp = Join-Path $mod 'module.prop'
+            $txt = @"
+id=probe
+name=Probe
+version=v9.9
+versionCode=999
+author=probe
+description=standalone
+"@
+            Set-Content -LiteralPath $mp -Value $txt -Encoding utf8
+            Set-Content -LiteralPath (Join-Path $mod '.upload-baseline') -Value '990' -Encoding ascii
         } }
 )
 
