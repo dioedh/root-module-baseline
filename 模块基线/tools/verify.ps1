@@ -334,7 +334,9 @@ if (-not $hasMain) {
   # mosdns 曾涨到 7.45 GB 把设备拖到 swap 打满、adb 反复掉线，属必须拦的一类。
   $rssRows = @()
   foreach ($ln in $psOut) {
-      $p1 = ($ln -split '\s+')[0]
+      # ps 的 PID 列是右对齐的，行首带空格：直接 -split '\s+' 会把首元素切成空串，
+      # 所有 pid 被判为非数字，整段沉默地退化成 SKIP（实测 4 个常驻进程全丢）。
+      $p1 = [regex]::Match($ln, '^\s*(\d+)').Groups[1].Value
       if ($p1 -match '^\d+$') {
           $rssTxt = ((Dev "awk '/^VmRSS/{print `$2}' /proc/$p1/status 2>/dev/null") -join '').Trim()
           if ($rssTxt -match '^\d+$') { $rssRows += [pscustomobject]@{ Pid = $p1; KB = [int]$rssTxt } }

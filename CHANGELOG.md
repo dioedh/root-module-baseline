@@ -6,6 +6,25 @@
 
 ## 2026-12-15
 
+- **"过程透明"从「每步一贴」改为「按问题贴出」**
+  - 现象：旧条款要求"任何操作都必须实时贴出、一步一贴、不分类别不分大小"，执行时把一个问题的十几条命令拆成十几段刷屏，反而看不清这个问题到底做了什么。
+  - 改法：`执行者约束.md` 第 1 条重写为按问题贴出——一个问题开头说明目标与命令参数，该问题内全部命令与原始结果合并成一块贴完，结尾一句给结论；失败与静默重试必须留在同一块里；长输出截断须留文件名、行号与 FAIL/WARN 原文。
+  - 粒度定义：一个问题 = 有独立目标、能单独判成败的最小处理单元；跨多文件时按阶段拆成两三个问题，禁止多个问题糊成一段，也禁止一个问题拆成几十条消息。
+  - 同步位置：`执行者约束.md` 第 7–27 行、`大纲.md` 第 216 行、`发布规范.md` 第 215 行、`D:\工作流目录\AGENTS.md` 的 `REALTIME-RULE` 段。
+  - 不变项：判定标准仍是"别人只看记录就能复现"，禁止只给结论；铁律条数不变（31 条），本改动只涉及执行者约束正文。
+- **`verify.ps1` 第 [6] 段"内存"判据静默失效，永远退化成 SKIP**
+  - 现象：`-Root` 指向被测模块、设备上 4 个常驻进程都在，`[5] 单实例` 命中 4 个，但 `[6] 内存` 报「取不到 VmRSS（进程已退出或 /proc 不可读）」。
+  - 根因：该段用 `($ln -split '\s+')[0]` 取 `ps -A -o pid,args` 的 PID 列。ps 的 PID 是右对齐输出，行首带空格，`-split` 后第一个元素是空串，`^\d+$` 把每一行都判成非数字，整段 `$rssRows` 恒空。同一批数据在 `[5]` 段用的是 `^\s*(\d+)\s+(.+)$` 正则匹配，所以只有内存段掉。
+  - 修法：PID 改用 `[regex]::Match($ln,'^\s*(\d+)').Groups[1].Value` 提取，与 `[5]` 段一致。修后同一设备报「常驻进程合计 11 MB，上限 512 MB」。
+  - 影响面：所有带常驻进程的模块，内存看护这条判据在此之前一直没真正生效过（只会 SKIP，不会 FAIL），因此拿不到"进程涨到 GB 级"的拦截。
+
+- **6 个 `.ps1` 编码不合规，PS 5.1 下直接语法报错**
+  - 涉及：`模块基线\tools\check.ps1`（70,710 B）、`LSP骨架\tools\check.ps1`、`modules\github-sni-bypass\tools\check.ps1`、`modules\github-sni-bypass\tools\check.local.ps1`、`modules\autoegress\install-adb.ps1`、`modules\ghcert\src\build-src.ps1`。
+  - 问题：或缺 BOM、或 CRLF 与 LF 混用，违反骨架自己定的「`.ps1` → UTF-8 BOM + CRLF」（`sync-to-module.ps1` L16 就是这个口径）。
+  - 后果：PowerShell 5.1 读无 BOM 文件按系统 ANSI(GBK) 解析，中文注释与正则全部乱码。实测 `check.ps1:98` 的 `'^\s*([A-Za-z0-9_.-]+)\s*=(.*)$'` 被拆成 `Missing ] at end of attribute or type literal`，同文件 L244 / L272 连带炸；`selftest-check.ps1` 与 `detect\run.ps1` 调它时表现为「层执行异常」，看起来像模块缺陷。
+  - 修法：6 个文件统一为 UTF-8 BOM + CRLF，**逻辑一字未改**。修后 PS 5.1 与 pwsh 7 双端都能跑，基线 30 项 0 失败。
+  - 影响面：`sync-to-module.ps1` 拷到模块时会重写成 BOM+CRLF，所以已同步过的模块不受影响；只有直接用骨架那份的调用方（反向自检、模块外检测套件）才踩坑。
+
 - **`check.ps1` 修两处判据失效（误判/漏判）**：
   - `Get-ChildItem -LiteralPath ... -Include *.sh,*.ps1`：`-Include` 只作用于 `-Path`，配 `-LiteralPath` 时完全不生效，扩展名过滤等于没做，把 `.md`/`.txt`/`.json` 也纳进了零引用扫描——文档会被当成"零引用代码"误判。改为取全集后在 `Where-Object` 里按扩展名判定。
   - 设备命令传递段的 shell 行识别原为 `\bshell\b`，变量拼接写法（`$adb -s <设备> shell "..."`）漏检。改为匹配 `adb` / `$adb` / `$S` 后跟可选 `-s <device>`、`@var` 再 `shell` 的形态。
