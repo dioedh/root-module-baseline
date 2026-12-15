@@ -4,6 +4,20 @@
 
 **已建好的模块不会自动同步。** 骨架改动只改骨架，模块要跟就自己把对应文件拷过去——共享一份 `check.ps1` 看着省事，但那份一旦改坏，所有模块会同时打不出包。看这里判断某个改动跟自己有没有关系。
 
+## 2026-12-16
+
+- **新增 `templates\ca-cert\`：CA 证书生成与系统库安装的可复用实现**
+  - 起因：多个模块（`ghcert`、`github-sni-bypass\lib\fftrust.sh`）各自写了一份证书处理，逻辑重复且没有 14+ 的 APEX 路径，新模块要用只能再抄一遍。
+  - 做法：按公开技术思路重写四个脚本，不复制上游原码——`NVISOsecurity/MagiskTrustUserCerts`、`nccgroup/ConscryptTrustUserCerts` 两个仓库的 `LICENSE` / `LICENSE.md` 均取不到，许可未标注，原样存档有污染风险。
+  - 内容一：`ca-gen.sh` 生成 RSA4096 自签根 CA，`pathlen:0`，一次产出 PEM / DER / `<subject_hash_old>.0`。
+  - 内容二：`ca-install.sh` 做 PEM/DER 归一、解析校验后按哈希命名落库；设备无 openssl 时只接受已按 `<hash>.0` 命名的文件。
+  - 内容三：`certs-to-system.sh` 走 7–13，先清后拷，把系统原库与多用户证书合并进 overlay。
+  - 内容四：`certs-to-apex.sh` 走 14+，等 `boot_completed` → tmpfs 顶 `/system/etc/security/cacerts` → chcon → `nsenter` 注入 zygote 及其子进程。
+  - 边界：脚本一律用目录存在性判断版本（`[ -d /apex/com.android.conscrypt/cacerts ]`），不读 `ro.build.version.sdk`；两个脚本互斥，`certs-to-system.sh` 检测到 APEX 就直接退出并记日志。
+  - 文档：`README.md` 写明版本矩阵、三条硬规矩（`<hash_old>.0` 命名、PEM 非 DER、多用户遍历）、失败排查，并说明 Firefox 走 NSS 自带库（`cert9.db`），装系统证书对它无效。
+  - 索引：`大纲.md` 第 2.1 节模板表新增一行。
+  - 验证：`sh -n` 四个脚本全通过；文件均 LF 无 BOM。
+
 ## 2026-12-15
 
 - **LSP 线没有合法同步入口（R24 对它等于空文）；run-3x 默认根指错**
