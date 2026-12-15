@@ -6,6 +6,20 @@
 
 ## 2026-12-16
 
+- **新增 `tools\build.ps1`：统一编译入口，AI 可直接调用**
+  - 起因：两条线的 `build.ps1` 输出是给人看的中文日志，失败只抛一句 `throw`。AI 调一次得自己猜"成没成、包在哪、缺不缺工具链"。
+  - 检索（§3.3，借鉴重写，不搬代码）：`--json` 单对象到 stdout、进度走 stderr、退出码表达成败、先 `--dry-run` 再真跑，是 TeamCity CLI、BWorlds CLI、Ovellum、`claude -p --output-format json` 共用的一套约定。
+  - 检索来源：`https://www.jetbrains.com/help/teamcity/teamcity-cli-scripting.html`、`https://docs.bworlds.co/docs/guides/automation`、`https://ovellum.oss.oinam.com/docs/guides/automation/`、`https://aiparabellum.com/claude-code-headless-mode/`。四个都是别家的产品文档，无仓库代码可取，故按约定自写实现。
+  - 形态：`-Json` 时 stdout 只有一个 JSON 对象（`tool / schema / ts / repo / mode / exitCode / targets[]`），每个 target 带 `preflight.ok+missing`、`build.exit/seconds/timeout/failLines/warnLines/tail/errTail`、`artifacts[].path/sizeBytes/sha256`；进度一律走 stderr。
+  - 退出码：0 全通过 / 1 编译或静态检查失败 / 2 缺工具链（不进入编译，先列缺失清单）。`-PreflightOnly` 等价 dry-run，只查工具链不落包。
+  - 认线：`-Root` 时按结构判断（有 `module.prop` → zip 线，有 `AndroidManifest.xml` 或 `*.java` → lsp 线）；工具链路径默认 `D:\AndroidToolchain`，可用 `$env:ANDROID_TOOLCHAIN` 覆盖。
+  - 顺手修掉的一个坑：`-Clean` 只在 lsp 线追加，zip 线的 `build.ps1` 没有这个参数，乱传会被参数绑定拒掉。
+  - 验证（临时副本 `%TEMP%\bt_*`，跑完已删；未在仓库内落包、未装机、未上传）：
+  - 正向：`模块基线` 出包 `modbaseline-v1.0.0.zip` 21670B，JSON 里的 sha256 `54258198…` 与 build 自己打印的 `[SHA256]` 一致，exit=0。
+  - 反向：删掉 `uninstall.sh` 后 `failLines` 首条即 `[FAIL] 缺少 uninstall.sh…`、artifacts=0、exit=1。
+  - 缺工具链：`ANDROID_TOOLCHAIN` 指到空目录 → `verdict=no-toolchain`、`missing` 6 项、exit=2。
+  - 影响面：只在 `tools\` 新增一个文件 + `大纲.md` 两处索引，两条线的 `build.ps1`、`check.ps1` 零改动，不需要同步到模块。
+
 - **执行者约束新增 3.3：根因定完后先到 GitHub 找现成实现，再决定自己写**
   - 起因：实际处理里出现过"根因还没定就问修不修"（已由 3.1/3.2 堵住）；同类缺口还有一条——根因定了就直接从零写，没先看 GitHub / 上游官方仓库里有没有人已经解决过，重复造且踩别人已经踩完的坑。用户要求把"先去 GitHub 仓库找方法"写成规范。
   - 改法：第 3 条新增 3.3——检索顺序（GitHub 代码搜索 → 上游官方源 AOSP/Chromium/Mozilla/Magisk/LSPosed → Issue/PR）、检索词口径（现象词 + 平台词，至少 2 组表述，须能指到具体文件与 commit）、三条可用判据（许可证 / 可考证出处 / 口径兼容 PS 5.1·API 级别·sh 非 bash·编码换行）、结论三选一（直接用带 URL+commit+许可证 / 借鉴重写说明改动 / 自研须留检索记录）、落地位置（`templates\` 新目录 README 必须有「参考来源」小节）、四条"不算检索"。
