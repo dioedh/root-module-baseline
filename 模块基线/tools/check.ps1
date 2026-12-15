@@ -935,10 +935,14 @@ $lifecycleNames = @('service.sh', 'post-fs-data.sh', 'boot-completed.sh', 'custo
 # 只许登记人直接执行的工具，业务逻辑脚本不许往这里加。
 $manualEntry = @('install.ps1', 'deploy.ps1', 'mark-uploaded.ps1', 'release-check.ps1', 'run-3x.ps1', 'selftest-check.ps1', 'sync-to-module.ps1', 'verify-upload.ps1')
 $lifecycleNames = @($lifecycleNames + $manualEntry)
-$codeFiles = @(Get-ChildItem -LiteralPath $Root -Recurse -File -Include *.sh,*.ps1 -ErrorAction SilentlyContinue |
-    Where-Object { $_.FullName -notmatch '\\dist\\|\\\.git\\' })
-$textFiles = @(Get-ChildItem -LiteralPath $Root -Recurse -File -Include *.sh,*.ps1,*.md,*.json,*.prop,*.txt -ErrorAction SilentlyContinue |
-    Where-Object { $_.FullName -notmatch '\\dist\\|\\\.git\\' })
+# -LiteralPath 下 -Include 不生效（通配过滤只作用于 -Path），扩展名必须在 Where-Object 里判，
+# 否则非代码文件（.md/.txt/.json/...）会被一起纳进死代码扫描，把人读文档误判成零引用。
+$codeExt = @('.sh', '.ps1')
+$textExt = @('.sh', '.ps1', '.md', '.json', '.prop', '.txt')
+$codeFiles = @(Get-ChildItem -LiteralPath $Root -Recurse -File -ErrorAction SilentlyContinue |
+    Where-Object { $codeExt -contains $_.Extension.ToLower() -and $_.FullName -notmatch '\\dist\\|\\\.git\\' })
+$textFiles = @(Get-ChildItem -LiteralPath $Root -Recurse -File -ErrorAction SilentlyContinue |
+    Where-Object { $textExt -contains $_.Extension.ToLower() -and $_.FullName -notmatch '\\dist\\|\\\.git\\' })
 $corpus = @{}
 foreach ($f in $textFiles) { $corpus[$f.FullName] = [IO.File]::ReadAllText($f.FullName) }
 $deadFiles = 0
@@ -1145,7 +1149,7 @@ foreach ($f in $devPs) {
     for ($i = 0; $i -lt $lns.Count; $i++) {
         $ln = $lns[$i]
         if ($ln -match '^\s*#') { continue }
-        if ($ln -notmatch '\bshell\b') { continue }
+        if ($ln -notmatch '(?i)(?:adb(?:\.exe)?|\$adb|\$Adb|\$S)\s*(?:-s\s+\S+\s+)?(?:@[A-Za-z0-9_]+\s+)?shell') { continue }
         if ($ln -match 'which\s+base64') { continue }
         if ($ln -match 'base64\s+-d') { continue }
         if ($ln -match '/data/local/tmp/') { continue }
