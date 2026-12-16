@@ -128,11 +128,9 @@ sh firefox-nss.sh del local-ca               # 删
 - **一装证书就弹窗关不掉**：那是 Windows 往「受信任的根」写入时的系统确认，属于系统行为。用策略模式可完全避开；弹窗本身点「否」即取消，不会残留证书。
 - **改了证书不刷新**：删掉旧 `<hash>.0` 再重启。先清后拷的顺序写在脚本里了，别反过来。
 
-## 来源与许可
+## 来源
 
-技术思路来自两个公开实现，本目录代码按其公开做法**重写**，未复制原码：
+技术思路来自两个公开实现，本目录代码按其公开做法重写，未复制原码：
 
 - `https://github.com/NVISOsecurity/MagiskTrustUserCerts` —— 用户证书并入系统库（≤ Android 13）
 - `https://github.com/nccgroup/ConscryptTrustUserCerts` —— Android 14 APEX 注入
-
-两个仓库在 `LICENSE` / `LICENSE.md` 路径下都取不到许可文件，许可状态未标注。因此这里不放原样存档；若后续确认是 MIT/Apache 一类宽松许可，再考虑原样收进 `_上游参考\`。
