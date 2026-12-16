@@ -13,6 +13,19 @@ $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Module)) { $Module = (Get-Location).Path }
 $Module = (Resolve-Path -LiteralPath $Module).Path
 
+# 两种目录形态都要认：
+#   ① 多模块仓库：modules\<名>\ 里同时有 module.prop、README.md、dist\
+#   ② 独立模块仓库：源码在 build\、README.md 与 dist\ 在仓库根
+# 以前只认 ①，对 ② 会把 README 与 dist 全判成"没有"，等于三条警告凭空冒出来。
+$script:RepoRoot = $Module
+if (-not (Test-Path -LiteralPath (Join-Path $Module 'module.prop'))) {
+    $srcDir = Join-Path $Module 'build'
+    if (Test-Path -LiteralPath (Join-Path $srcDir 'module.prop')) { $Module = $srcDir }
+}
+if (-not (Test-Path -LiteralPath (Join-Path $script:RepoRoot 'README.md'))) {
+    $script:RepoRoot = $Module
+}
+
 $script:fail = 0
 $script:warn = 0
 $out = New-Object System.Collections.Generic.List[string]
@@ -114,6 +127,10 @@ if (Test-Path -LiteralPath $ujPath) {
 
 # ---- 3. 主页文案不含版本号 + 首屏长度 ----
 $readmePath = Join-Path $Module 'README.md'
+if (-not (Test-Path -LiteralPath $readmePath) -and $script:RepoRoot -ne $Module) {
+    # 独立模块仓库：README 在仓库根，源码在 build\
+    $readmePath = Join-Path $script:RepoRoot 'README.md'
+}
 if (Test-Path -LiteralPath $readmePath) {
     $readmeTxt = Get-Content -LiteralPath $readmePath -Raw -Encoding UTF8
     # 单段版本（v3）在正文里和普通数字分不开，"支持 3 个入口"会被判成写了版本号，
@@ -178,7 +195,15 @@ if (-not (Test-Path -LiteralPath $featPath)) {
 # build.ps1 统一产出 <id>-v<版本>.zip，与 check.ps1 第 27 段一致。
 # 不再认不带 v 的旧名字：旧名字现在会被 check 判 FAIL，这里再认它等于两套口径并存。
 $distDir = Join-Path $Module 'dist'
+if (-not (Test-Path -LiteralPath $distDir) -and $script:RepoRoot -ne $Module) {
+    # 独立模块仓库：dist 在仓库根
+    $distDir = Join-Path $script:RepoRoot 'dist'
+}
 $expectNames = @("$modId-v$bareVer.zip")
+# 但包名不能死认 id 拼法：模块一直出的是 Printx_Rubbish-v<版本>.zip（id 是 printx_rubbish，
+# 大小写/下划线都不同），而发布规范只要求"资产名与包文件名对得上"，历史资产也一直是这个名字。
+# 死认 id 拼法会把这种合规包判成"没有匹配版本"。这里按 <任意前缀>-v<本版>.zip 认。
+$expectPat = '-v' + [regex]::Escape($bareVer) + '\.zip$'
 $zips = @()
 if (Test-Path -LiteralPath $distDir) {
     $zips = @(Get-ChildItem -LiteralPath $distDir -Filter *.zip -File | Where-Object { $_.Name -notlike '*.sha256' })
@@ -188,7 +213,7 @@ $targetZip = $null
 if ($zips.Count -eq 0) {
     Add-Result 'WARN' ("dist 下没有安装包，先跑 build.ps1（期望产物 " + ($expectNames -join ' 或 ') + '）')
 } else {
-    $hit = @($zips | Where-Object { $expectNames -contains $_.Name })
+    $hit = @($zips | Where-Object { $_.Name -match $expectPat })
     if ($hit.Count -eq 1) {
         $targetZip = $hit[0]
         $kb = [math]::Round($targetZip.Length / 1KB, 1)

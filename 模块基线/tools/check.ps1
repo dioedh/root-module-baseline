@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 26
+# suite: 28
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -27,6 +27,26 @@ function Add-Result([string]$level, [string]$msg) {
         'WARN' { $script:warn++; $out.Add("[WARN] $msg") }
         default { $out.Add("[ OK ] $msg") }
     }
+}
+
+# 骨架根求解：只在这一处实现，第 20 段（规范铁律取真源）与第 21 段（套件比对）共用。
+# 顺序：同仓向上（$Start 起 5 层内同时有 大纲.md 与 模块基线\tools\check.ps1）→ $env:MODULE_SKELETON → 固定 clone 候选。
+# 找不到返回 $null，由调用方各自报"做不了"，不许静默跳过。
+function Resolve-SkelRoot([string]$Start) {
+    $d = Get-Item -LiteralPath $Start
+    for ($i = 0; $i -lt 5 -and $null -ne $d; $i++) {
+        if ((Test-Path -LiteralPath (Join-Path $d.FullName '大纲.md')) -and
+            (Test-Path -LiteralPath (Join-Path $d.FullName '模块基线\tools\check.ps1'))) { return $d.FullName }
+        $d = $d.Parent
+    }
+    $cands = @()
+    if ($env:MODULE_SKELETON) { $cands += $env:MODULE_SKELETON }
+    $cands += 'D:\工作流目录\模块开发基线'
+    $cands += (Join-Path $HOME 'root-module-baseline')
+    foreach ($sc in $cands) {
+        if ($sc -and (Test-Path -LiteralPath (Join-Path $sc '模块基线\tools\check.ps1'))) { return (Resolve-Path -LiteralPath $sc).Path }
+    }
+    return $null
 }
 
 # 页面基线体检：给一份 HTML 跑一遍手机基线判据。
@@ -662,11 +682,21 @@ if (Test-Path -LiteralPath $localCheck) {
 #     ③ 「谁保证」只许三种写法，别自创第四种。
 #     规范文件不在仓库里（模块被单独拷出去）时跳过，不算失败。
 $specPath = $null
-$d = Get-Item -LiteralPath $Root
-for ($i = 0; $i -lt 4 -and $null -ne $d; $i++) {
-    $cand = Join-Path $d.FullName '发布规范.md'
-    if (Test-Path -LiteralPath $cand) { $specPath = $cand; break }
-    $d = $d.Parent
+$specFromSkel = $false
+# 真源优先：规范是骨架的东西，模块仓库里那份是没有更新机制的副本（§7 副本必然腐坏）。
+# 副本落后时对账面会静默缩小：实测模块停 R31、骨架已 R34，R32~R34 等于"写着却拦不住"。
+$skelRoot20 = Resolve-SkelRoot -Start $Root
+if ($skelRoot20) {
+    $candSkel = Join-Path $skelRoot20 '发布规范.md'
+    if (Test-Path -LiteralPath $candSkel) { $specPath = $candSkel; $specFromSkel = $true }
+}
+if ($null -eq $specPath) {
+    $d = Get-Item -LiteralPath $Root
+    for ($i = 0; $i -lt 4 -and $null -ne $d; $i++) {
+        $cand = Join-Path $d.FullName '发布规范.md'
+        if (Test-Path -LiteralPath $cand) { $specPath = $cand; break }
+        $d = $d.Parent
+    }
 }
 if ($null -eq $specPath) {
     Add-Result 'OK' '未找到发布规范.md（模块单独拷出去时正常），跳过铁律对账'
@@ -719,7 +749,7 @@ if ($null -eq $specPath) {
         if ($bad.Count -gt 0) { Add-Result 'FAIL' ('铁律「谁保证」写错，只许 机器 / 机器+人 / 只能人守: ' + (($bad | Sort-Object -Unique) -join '、')) }
         if ($noGate.Count -gt 0) { Add-Result 'FAIL' ('标「机器」的铁律没指向具体判据脚本: ' + (($noGate | Sort-Object -Unique) -join '、')) }
         if ($declared -gt 0 -and $total -eq $declared -and $bad.Count -eq 0 -and $noGate.Count -eq 0 -and $dirtyRow.Count -eq 0 -and (($ids -join ',') -eq ($expectIds -join ','))) {
-            Add-Result 'OK' ("规范铁律 {0} 条对账通过（机器 {1} / 机器+人 {2} / 只能人守 {3}）" -f $total, $cntMachine, $cntBoth, $cntHuman)
+            Add-Result 'OK' ("规范铁律 {0} 条对账通过（机器 {1} / 机器+人 {2} / 只能人守 {3}）{4}" -f $total, $cntMachine, $cntBoth, $cntHuman, $(if ($specFromSkel) { '｜取骨架真源' } else { '｜取模块自带副本（可能落后）' }))
         }
     }
 }
@@ -751,16 +781,8 @@ for ($i = 0; $i -lt 5 -and $null -ne $d3; $i++) {
     $d3 = $d3.Parent
 }
 # 骨架根与索引解耦：索引可以没有（模块单独拷出去就没有），骨架 clone 用来做套件比对与骨架自身判定。
-# 顺序：同仓向上 → $env:MODULE_SKELETON → 固定 clone 候选路径，取第一个存在 模块基线\tools\check.ps1 的。
-if ($null -eq $repoRoot) {
-    $skelCands = @()
-    if ($env:MODULE_SKELETON) { $skelCands += $env:MODULE_SKELETON }
-    $skelCands += 'D:\工作流目录\模块开发基线'
-    $skelCands += (Join-Path $HOME 'root-module-baseline')
-    foreach ($sc in $skelCands) {
-        if ($sc -and (Test-Path -LiteralPath (Join-Path $sc '模块基线\tools\check.ps1'))) { $repoRoot = (Resolve-Path -LiteralPath $sc).Path; break }
-    }
-}
+# 求解只在 Resolve-SkelRoot 一处（第 20 段与本段共用）：同仓向上 → $env:MODULE_SKELETON → 固定 clone 候选。
+if ($null -eq $repoRoot) { $repoRoot = Resolve-SkelRoot -Start $Root }
 # 注意：回退到的骨架 clone 只用于套件比对与骨架自身判定，不许顶替本模块的索引——索引只认从 $Root 向上搜到的那个。
 if ($null -eq $idxPath) {
     Add-Result 'OK' '未找到 大纲.md（模块单独拷出去时正常），跳过单一真源对账'
@@ -1193,14 +1215,35 @@ if ($null -eq $selfTest) {
     Add-Result 'WARN' '没找到 tools\selftest-check.ps1（模块单独拷出去时正常）：判据没有反向回归，改判据前必须补回来'
 } else {
     $stTxt = [IO.File]::ReadAllText($selfTest)
-    $miss = @()
-    foreach ($k in @('零引用', 'shell 语法', '单实例', 'IPv6', '卸载', '套层', '逆序', '.tmp_', 'Start-Sleep', '产物留存', '编译入口', '方言', '世界可写', 'SELinux 上下文', '工具清单', '缺工具补齐能力', '仓库里躺着工具本体')) {
-        if ($stTxt -notmatch [regex]::Escape($k)) { $miss += $k }
+    # 模块侧允许两种形态：①自带探针；②薄包装转发骨架那份（把 -Check 指向本模块 check.ps1）。
+    # 转发形态下探针只存在于骨架里，模块文本本来就不含这些词——按模块文本判覆盖面必然误报，
+    # 所以转发形态改判骨架那份（骨架根已在第 7 段解出 $repoRoot，与 ⑦ 段同一套求解）。
+    $isForwarder = ($stTxt -match 'selftest-check\.ps1' -and $stTxt -match '\-Check\b')
+    $probeTxt = $stTxt
+    $probeWho = '模块'
+    if ($isForwarder) {
+        $probeTxt = $null
+        if ($repoRoot) {
+            $skelSelfPath = Join-Path $repoRoot 'tools\selftest-check.ps1'
+            if (Test-Path -LiteralPath $skelSelfPath) {
+                $probeTxt = [IO.File]::ReadAllText($skelSelfPath)
+                $probeWho = '骨架'
+            }
+        }
+        if ($null -eq $probeTxt) {
+            Add-Result 'WARN' 'selftest-check.ps1 是转发器，但找不到骨架那份，覆盖面做不了（设 $env:MODULE_SKELETON 指向骨架目录）：本模块的反向回归无法自证'
+        }
     }
-    if ($miss.Count -gt 0) {
-        Add-Result 'WARN' ('selftest-check.ps1 覆盖面不全，缺：' + ($miss -join '、') + '；判据改了但探针没跟上')
-    } else {
-        Add-Result 'OK' '检测套件自检脚本在位，覆盖面关键词齐全'
+    if ($null -ne $probeTxt) {
+        $miss = @()
+        foreach ($k in @('零引用', 'shell 语法', '单实例', 'IPv6', '卸载', '套层', '逆序', '.tmp_', 'Start-Sleep', '产物留存', '编译入口', '方言', '世界可写', 'SELinux 上下文', '工具清单', '缺工具补齐能力', '仓库里躺着工具本体')) {
+            if ($probeTxt -notmatch [regex]::Escape($k)) { $miss += $k }
+        }
+        if ($miss.Count -gt 0) {
+            Add-Result 'WARN' ($probeWho + ' selftest-check.ps1 覆盖面不全，缺：' + ($miss -join '、') + '；判据改了但探针没跟上')
+        } else {
+            Add-Result 'OK' ($probeWho + ' selftest-check.ps1 覆盖面关键词齐全')
+        }
     }
 }
 # 27) 产物留存（R31）

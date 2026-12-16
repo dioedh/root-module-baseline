@@ -28,6 +28,9 @@
 
 .PARAMETER Files
     要同步的相对路径，默认只同步 tools\check.ps1 与 tools\verify.ps1。
+    仓库根级文件用 `..\` 前缀表示（`-Files '..\发布规范.md'`）：源取骨架仓库根、目标取模块仓库根。
+    这条专给规范文档用——模块里的规范副本没有更新机制，不跟着同步就会静默落后（实测模块停 R31、骨架已 R34，
+    于是 R32~R34 在模块侧"写着却拦不住"）。
     `build.ps1` 故意不在默认里：模块常在它上面加私有阶段（例如先跑 src\build-src.ps1 重建二进制），
     整体覆盖会把私有阶段抹掉，打出来的包带着旧二进制。要同步 build.ps1 必须用 -Files 显式点名。
 
@@ -125,8 +128,10 @@ function Get-Suite([string]$path) {
 
 $rows = @()
 foreach ($rel in $Files) {
-    $src = Join-Path $skel $rel
-    $dst = Join-Path $mod $rel
+    # 规范化成绝对路径：`..\` 前缀表示仓库根级文件（源=骨架仓库根，目标=模块仓库根）。
+    # 不规范化时 Join-Path 会留下 `模块\..\x` 这种中间形态，后面比哈希、判目录都能对，但日志里读不出来实际位置。
+    $src = [IO.Path]::GetFullPath((Join-Path $skel $rel))
+    $dst = [IO.Path]::GetFullPath((Join-Path $mod $rel))
     if (-not (Test-Path -LiteralPath $src -PathType Leaf)) {
         Say 'WARN' "骨架里没有 $rel，跳过"
         $rows += [pscustomobject]@{ 文件 = $rel; 状态 = '骨架缺失'; 套件 = ''; 字节 = '' }

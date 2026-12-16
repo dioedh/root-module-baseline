@@ -170,6 +170,23 @@ description=standalone
             Set-Content -LiteralPath (Join-Path $top 'tools\build.ps1') -Value $bf -Encoding utf8
             $mj = '{"schema":1,"officialHosts":["dl.google.com"],"items":[{"id":"x","line":"apk","required":true,"url":"https://dl.google.com/a.zip","size":1,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","target":"t","probes":["t/a"]}]}'
             Set-Content -LiteralPath (Join-Path $top 'tools\toolchain.manifest.json') -Value $mj -Encoding utf8
+        } },
+    @{ Name = '转发器按骨架判覆盖面'; Expect = '骨架 selftest-check.ps1 覆盖面关键词齐全'; Setup = {
+            param($mod, $top)
+            New-Item -ItemType Directory -Force -Path (Join-Path $top 'tools') > $null
+            Copy-Item -LiteralPath (Join-Path $repo 'tools\selftest-check.ps1') -Destination (Join-Path $top 'tools\selftest-check.ps1') -Force
+            $fw = "# 薄包装转发器：探针只在骨架里`n& '$top\tools\selftest-check.ps1' -Check (Join-Path `$PSScriptRoot 'check.ps1')"
+            Set-Content -LiteralPath (Join-Path $mod 'tools\selftest-check.ps1') -Value $fw -Encoding utf8
+        } },
+    @{ Name = '骨架探针落后要点名'; Expect = '覆盖面不全'; Setup = {
+            param($mod, $top)
+            New-Item -ItemType Directory -Force -Path (Join-Path $top 'tools') > $null
+            Copy-Item -LiteralPath (Join-Path $repo 'tools\selftest-check.ps1') -Destination (Join-Path $top 'tools\selftest-check.ps1') -Force
+            $sf = Join-Path $top 'tools\selftest-check.ps1'
+            $st = [IO.File]::ReadAllText($sf)
+            [IO.File]::WriteAllText($sf, $st.Replace('编译入口', '编译X口'), (New-Object Text.UTF8Encoding($false)))
+            $fw = "# 薄包装转发器：探针只在骨架里`n& '$top\tools\selftest-check.ps1' -Check (Join-Path `$PSScriptRoot 'check.ps1')"
+            Set-Content -LiteralPath (Join-Path $mod 'tools\selftest-check.ps1') -Value $fw -Encoding utf8
         } }
 )
 
