@@ -31,6 +31,15 @@ $probes = @(
             param($mod)
             Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'nohup sleep 60 >/dev/null 2>&1 &' -Encoding utf8
         } },
+    @{ Name = 'IPv4 单栈未声明 v6'; Expect = '对 IPv6 没有任何处置'; Setup = {
+            param($mod)
+            Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'iptables -t nat -A OUTPUT -p udp --dport 53 -j REDIRECT --to-ports 5353' -Encoding utf8
+        } },
+    @{ Name = '声明仅 IPv4 不误判'; ExpectNot = '对 IPv6 没有任何处置'; Setup = {
+            param($mod)
+            Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'iptables -t nat -A OUTPUT -p udp --dport 53 -j REDIRECT --to-ports 5353' -Encoding utf8
+            Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value '# 上游工具仅 IPv4，无 v6 出口' -Encoding utf8
+        } },
     @{ Name = '卸载残留'; Expect = '缺少 uninstall.sh'; Setup = {
             param($mod)
             Remove-Item -LiteralPath (Join-Path $mod 'uninstall.sh') -Force
@@ -92,16 +101,29 @@ $probes = @(
             $env:MODULE_SKELETON = $repo
             if (Test-Path -LiteralPath (Join-Path $top '大纲.md')) { Remove-Item -LiteralPath (Join-Path $top '大纲.md') -Force }
             $mp = Join-Path $mod 'module.prop'
-            $txt = @"
-id=probe
-name=Probe
-version=v9.9
-versionCode=999
-author=probe
-description=standalone
-"@
-            Set-Content -LiteralPath $mp -Value $txt -Encoding utf8
+            $lines = @('id=probe', 'name=Probe', 'version=v9.9', 'versionCode=999', 'author=probe', 'description=standalone')
+            [IO.File]::WriteAllText($mp, ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding($false)))
             Set-Content -LiteralPath (Join-Path $mod '.upload-baseline') -Value '990' -Encoding ascii
+        } },
+    @{ Name = '有缺陷时上传提醒被压下'; Expect = '上传提醒压下'; Setup = {
+            param($mod, $top)
+            $env:MODULE_SKELETON = $repo
+            if (Test-Path -LiteralPath (Join-Path $top '大纲.md')) { Remove-Item -LiteralPath (Join-Path $top '大纲.md') -Force }
+            $mp = Join-Path $mod 'module.prop'
+            $lines = @('id=probe', 'name=Probe', 'version=v9.9', 'versionCode=999', 'author=probe', 'description=standalone')
+            [IO.File]::WriteAllText($mp, ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding($false)))
+            Set-Content -LiteralPath (Join-Path $mod '.upload-baseline') -Value '990' -Encoding ascii
+            Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'chmod 777 "$X" 2>/dev/null' -Encoding utf8
+        } },
+    @{ Name = '有缺陷不误报满版本催上传'; ExpectNot = '该把模块推上去了'; Setup = {
+            param($mod, $top)
+            $env:MODULE_SKELETON = $repo
+            if (Test-Path -LiteralPath (Join-Path $top '大纲.md')) { Remove-Item -LiteralPath (Join-Path $top '大纲.md') -Force }
+            $mp = Join-Path $mod 'module.prop'
+            $lines = @('id=probe', 'name=Probe', 'version=v9.9', 'versionCode=999', 'author=probe', 'description=standalone')
+            [IO.File]::WriteAllText($mp, ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding($false)))
+            Set-Content -LiteralPath (Join-Path $mod '.upload-baseline') -Value '990' -Encoding ascii
+            Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'chmod 777 "$X" 2>/dev/null' -Encoding utf8
         } },
     @{ Name = '编译入口手工打包'; Expect = '绕过统一入口手工打包'; Setup = {
             param($mod, $top)

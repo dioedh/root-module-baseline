@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 28
+# suite: 30
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -958,7 +958,13 @@ if ($isSkel) {
         if ($base -le 0) {
             Add-Result 'WARN' '上传基线文件内容不是数字，重跑 tools\mark-uploaded.ps1'
         } elseif ($gap -ge 5) {
-            Add-Result 'WARN' ("已升 $gap 个版本未上传仓库（基线 $base → 当前 $curCode）：该把模块推上去了；推完跑 tools\mark-uploaded.ps1 记新基线")
+            # 闸门：本次检查还有未清 FAIL，就不催上传。到点不是把有缺陷的版本推上去的理由，
+            # 先清完缺陷，满 5 版本的提醒才生效（见 执行者约束.md §11、发布规范红线）。
+            if ($script:fail -gt 0) {
+                Add-Result 'OK' ("已升 $gap 个版本未上传，但本次检查有 $script:fail 项 FAIL，上传提醒压下：先清完缺陷再谈推仓库")
+            } else {
+                Add-Result 'WARN' ("已升 $gap 个版本未上传仓库（基线 $base → 当前 $curCode）：该把模块推上去了；推完跑 tools\mark-uploaded.ps1 记新基线")
+            }
         } elseif ($gap -lt 0) {
             Add-Result 'WARN' ("当前 versionCode $curCode 低于上传基线 $base：版本回退了，确认基线是否该重记")
         } else {
@@ -1166,11 +1172,11 @@ if (-not $spawns) {
     }
 }
 
-# 25) IPv6 与卸载残留（R29）
-#     ① 承载 DNS/代理的模块不处理 IPv6，v6 流量会绕过分流直连出去——"加速了但没完全加速"，
-#        现象是"部分站点能开、部分打不开"，最难判断。
-#        判据要先看模块到底碰不碰网络：只派生常驻进程、但脚本里没有任何防火墙/路由/DNS 改写的
-#        清理类模块（例如缓存清理），v6 流量根本不经过它，要求它写 v6 处理是凑数。
+# 25) IPv4 / IPv6 双栈对账 + 卸载残留（R29）
+#     ① 流量类模块必须两栈一起处理——v4 与 v6 是两条独立的路，只接管一条，另一条的流量就
+#        绕过分流直连出去，现象是"加速了但没完全加速""部分站点能开、部分打不开"，最难判断。
+#        判据看两栈是否成对，不看有没有提过 v6；只处理一边即 FAIL（见下方四分支）。
+#        不看网络的清理类模块（例如缓存清理），两栈流量根本不经过它，要求它写 v4/v6 是凑数。
 #     ② 运行数据在 /data/adb/<id>/ 或 /data/adb/<固定名>/，卸载模块目录不会带走它，uninstall.sh 必须清掉。
 $propPath = Join-Path $Root 'module.prop'
 $mid = ''
@@ -1179,14 +1185,34 @@ if (Test-Path -LiteralPath $propPath) {
 }
 $netPat = '(?i)iptables|ip6tables|ip\s+rule|ip\s+route|dnsmasq|mosdns|resolv\.conf|/proc/sys/net|sing-box|mihomo|clash'
 $carriesNet = [bool]($shAll -match $netPat)
-if ($shAll -match '(?i)ipv6|ip6tables|disable_ipv6|ENABLE_V6|:\s*AAAA') {
-    Add-Result 'OK' '脚本里有 IPv6 处理（ipv6 / ip6tables / disable_ipv6 / ENABLE_V6 / AAAA）'
-} elseif ($spawns -and $carriesNet) {
-    Add-Result 'WARN' '脚本里没有任何 IPv6 处理：承载 DNS/代理的模块应显式关闭或接管 v6，否则 v6 流量绕过分流'
-} elseif ($spawns) {
-    Add-Result 'OK' '有常驻进程但不改防火墙/路由/DNS，不承载网络流量，IPv6 不适用'
+# 双栈对账：不认"提过 v6 就算"，认两栈是否成对。
+# (?<![0-9a-z])iptables 是为了把 ip6tables 排除出 v4 证据——ip6tables 里含 "iptables" 子串，
+# 不排除的话一条 v6 规则就能同时冒充 v4 已处理。
+$v4Fw = [bool]($shAll -match '(?i)(?<![0-9a-z])iptables|inet4|\bip\s+-4\s')
+$v6Fw = [bool]($shAll -match '(?i)ip6tables|ipv6|inet6|disable_ipv6|ENABLE_V6|\bip\s+-6\s')
+# 不带族参数的 `ip rule` / `ip route` 本身就同时作用于两栈，算两栈都覆盖，不判缺口。
+$agnostic = [bool]($shAll -match '(?i)\bip\s+(rule|route)\b')
+# sing-box / mihomo / clash 走 TUN 接管时默认吃两栈；只在同时出现 tun 时才认，避免空口放行。
+$tunAll = [bool]($shAll -match '(?is)(sing-box|mihomo|clash).{0,400}?tun')
+# "如果可以"的出口：上游工具或设备确实不支持 v6 时，显式声明即可，不当缺陷。
+# 沉默不处理才算缺陷——沉默的后果是 v6 流量悄悄绕过去，谁也不知道。
+$exemptV6 = [bool]($shAll -match '(?i)仅\s*ipv4|只(?:支持|处理)\s*ipv4|ipv4[\s-]*only|不支持\s*ipv6|无\s*ipv6|v6[_\s-]?unsupported')
+if (-not $carriesNet) {
+    if ($spawns) {
+        Add-Result 'OK' '有常驻进程但不改防火墙/路由/DNS，不承载网络流量，IPv4/IPv6 双栈不适用'
+    } else {
+        Add-Result 'OK' '纯安装期模块，不承载流量，IPv4/IPv6 双栈不适用'
+    }
+} elseif ($v4Fw -and ($v6Fw -or $agnostic -or $tunAll)) {
+    Add-Result 'OK' 'IPv4 与 IPv6 成对接管（v4/v6 规则都在，双栈不缺口）'
+} elseif ($v4Fw -and $exemptV6) {
+    Add-Result 'OK' '只接管 IPv4，但已显式声明上游不支持 IPv6：符合"可以才做"，不算缺口'
+} elseif ($v4Fw) {
+    Add-Result 'FAIL' '这是处理流量的模块，却对 IPv6 没有任何处置：没有 ip6tables / ip -6 / inet6 接管，也没显式关闭 v6、没声明上游不支持——v6 流量会静悄悄绕过分流'
+} elseif ($v6Fw) {
+    Add-Result 'FAIL' '只处理了 IPv6：没有任何 IPv4 动作（iptables / ip -4 / inet4），v4 主流量反而没被接管'
 } else {
-    Add-Result 'OK' '纯安装期模块，不承载流量，IPv6 不适用'
+    Add-Result 'FAIL' '承载网络流量但两栈都没接管：既无 IPv4 规则也无 IPv6 规则，流量根本没经过模块'
 }
 $uni = Join-Path $Root 'uninstall.sh'
 if (-not (Test-Path -LiteralPath $uni)) {

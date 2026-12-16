@@ -1,5 +1,5 @@
-﻿# 模块基线 · 装机后运行时检测
-# suite: 25
+# 模块基线 · 装机后运行时检测
+# suite: 26
 #
 # 用法:
 #   .\tools\verify.ps1                      # 读 module.prop 的 id，自动选唯一在线设备
@@ -354,25 +354,38 @@ if (-not $hasMain) {
       Add-Row 'SKIP' '内存' '取不到 VmRSS（进程已退出或 /proc 不可读）'
   }
 
-  # IPv6：设备没关 v6 时，DNS/代理类模块很容易被 v6 绕过（部分站点能开、部分打不开）
+  # IPv4 / IPv6 双栈：流量类模块两栈必须成对。只接管一栈，另一栈的流量就绕过分流直连出去，
+  # 现象是"部分站点能开、部分打不开"。判据与 check.ps1 第 25 段同源，不各写一套。
+  # 设备全局关了 v6 时不存在 v6 绕行，只看 v4 由谁管。
   $v6 = ((Dev 'cat /proc/sys/net/ipv6/conf/all/disable_ipv6 2>/dev/null') -join '').Trim()
-  if ($v6 -eq '1') {
-      Add-Row 'PASS' 'IPv6' '设备已全局禁用 IPv6（disable_ipv6=1），不存在 v6 绕过分流'
-  } elseif ($v6 -eq '0') {
-      # 设备没全局关 v6，不代表模块没管：autoegress 用 ip6tables 直接丢 v6 出站，
-      # dns-filter 用 ip6tables nat 劫持 v6 的 53。模块自己接管了还报提示，
-      # 这条就会永远亮着，亮久了就没人看。
-      $v6Sh = ''
-      foreach ($f in @(Get-ChildItem -LiteralPath $Root -Recurse -Filter *.sh -File -ErrorAction SilentlyContinue)) {
-          $v6Sh += [IO.File]::ReadAllText($f.FullName) + "`n"
-      }
-      if ($v6Sh -match '(?i)ipv6|ip6tables|disable_ipv6|ENABLE_V6') {
-          Add-Row 'PASS' 'IPv6' '设备未全局禁用 IPv6（disable_ipv6=0），但模块脚本已接管 v6（ip6tables / 开关）'
+  $dsSh = ''
+  foreach ($f in @(Get-ChildItem -LiteralPath $Root -Recurse -Filter *.sh -File -ErrorAction SilentlyContinue)) {
+      $dsSh += [IO.File]::ReadAllText($f.FullName) + "`n"
+  }
+  $dsCarries = [bool]($dsSh -match '(?i)iptables|ip6tables|ip\s+rule|ip\s+route|dnsmasq|mosdns|resolv\.conf|sing-box|mihomo|clash')
+  $dsV4 = [bool]($dsSh -match '(?i)(?<![0-9a-z])iptables|inet4|\bip\s+-4\s')
+  $dsV6 = [bool]($dsSh -match '(?i)ip6tables|ipv6|inet6|disable_ipv6|ENABLE_V6|\bip\s+-6\s')
+  $dsAgn = [bool]($dsSh -match '(?i)\bip\s+(rule|route)\b')
+  $dsTun = [bool]($dsSh -match '(?is)(sing-box|mihomo|clash).{0,400}?tun')
+  $dsEx = [bool]($dsSh -match '(?i)仅\s*ipv4|只(?:支持|处理)\s*ipv4|ipv4[\s-]*only|不支持\s*ipv6|无\s*ipv6|v6[_\s-]?unsupported')
+  if (-not $dsCarries) {
+      Add-Row 'SKIP' '双栈' '模块不改防火墙/路由/DNS，不承载流量，IPv4/IPv6 双栈不适用'
+  } elseif ($v6 -eq '1') {
+      if ($dsV4 -or $dsAgn -or $dsTun) {
+          Add-Row 'PASS' '双栈' '设备已全局禁用 IPv6（disable_ipv6=1），IPv4 侧由模块接管，v6 不存在绕行'
       } else {
-          Add-Row 'WARN' 'IPv6' '设备 IPv6 未禁用（disable_ipv6=0）：承载 DNS/代理的模块应显式接管或关闭 v6，否则 v6 流量绕过分流'
+          Add-Row 'WARN' '双栈' '设备已全局禁用 IPv6，但模块脚本里没有任何 IPv4 接管动作'
       }
+  } elseif ($dsV4 -and ($dsV6 -or $dsAgn -or $dsTun)) {
+      Add-Row 'PASS' '双栈' 'IPv4 与 IPv6 成对接管（v4/v6 规则都在，设备 v6 未禁用也不缺口）'
+  } elseif ($dsV4 -and $dsEx) {
+      Add-Row 'PASS' '双栈' '只接管 IPv4，已显式声明上游不支持 IPv6：符合"可以才做"'
+  } elseif ($dsV4) {
+      Add-Row 'FAIL' '双栈' '处理流量的模块却对 IPv6 无任何处置：设备 IPv6 未禁用（disable_ipv6=0），v6 流量会绕过分流直连出去'
+  } elseif ($dsV6) {
+      Add-Row 'FAIL' '双栈' '只接管了 IPv6：没有任何 IPv4 动作，v4 主流量反而没被接管'
   } else {
-      Add-Row 'SKIP' 'IPv6' '读不到 /proc/sys/net/ipv6/conf/all/disable_ipv6'
+      Add-Row 'WARN' '双栈' '设备 IPv6 未禁用，且脚本里两栈都没有接管动作，确认模块是否该管流量'
   }
 # ---- 6. 功能探针 ----
 # 结果协议：模块根目录的 verify.sh 每行输出 名称|OK|说明 或 名称|FAIL|说明，退出码 0 表示全通过。
