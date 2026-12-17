@@ -1,4 +1,4 @@
-# 模块基线 · 打包前静态检查
+﻿# 模块基线 · 打包前静态检查
 # suite: 36
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
@@ -996,7 +996,7 @@ if ($isSkel) {
 $lifecycleNames = @('service.sh', 'post-fs-data.sh', 'boot-completed.sh', 'customize.sh', 'uninstall.sh', 'action.sh', 'verify.sh', 'build.ps1', 'check.ps1', 'check.local.ps1')
 # 手动入口：靠人敲的脚本没有调用点，按名字登记，否则会被误判成死代码。
 # 只许登记人直接执行的工具，业务逻辑脚本不许往这里加。
-$manualEntry = @('install.ps1', 'deploy.ps1', 'mark-uploaded.ps1', 'release-check.ps1', 'run-3x.ps1', 'selftest-check.ps1', 'sync-to-module.ps1', 'verify-upload.ps1')
+$manualEntry = @('install.ps1', 'deploy.ps1', 'restart.ps1', 'mark-uploaded.ps1', 'release-check.ps1', 'run-3x.ps1', 'selftest-check.ps1', 'sync-to-module.ps1', 'verify-upload.ps1')
 $lifecycleNames = @($lifecycleNames + $manualEntry)
 # -LiteralPath 下 -Include 不生效（通配过滤只作用于 -Path），扩展名必须在 Where-Object 里判，
 # 否则非代码文件（.md/.txt/.json/...）会被一起纳进死代码扫描，把人读文档误判成零引用。
