@@ -1,4 +1,4 @@
-# 检测套件自检（反向探针）
+﻿# 检测套件自检（反向探针）
 # 用法: .\tools\selftest-check.ps1 [-Keep] [-Only <探针名>]
 # 原理：把骨架复制到临时目录，逐个埋一个已知缺陷，跑 check.ps1，看它有没有点名。
 # 判据改了却没跟上，这里会红；探针没红，说明判据已经失效。
@@ -65,11 +65,11 @@ $probes = @(
             param($mod)
             Set-Content -LiteralPath (Join-Path $mod 'tools\probe_sleep.ps1') -Value 'Start-Sleep -Seconds 8' -Encoding utf8
         } },
-    @{ Name = '产物留存'; Expect = '只留最近 5 个'; Setup = {
+    @{ Name = '产物留存'; Expect = '只留最近 10 个'; Setup = {
             param($mod)
             $dd = Join-Path $mod 'dist'
             New-Item -ItemType Directory -Force -Path $dd > $null
-            foreach ($v in 1..6) { Set-Content -LiteralPath (Join-Path $dd ("probe-v1.0.$v.zip")) -Value 'x' -Encoding utf8 }
+            foreach ($v in 1..11) { Set-Content -LiteralPath (Join-Path $dd ("probe-v1.0.$v.zip")) -Value 'x' -Encoding utf8 }
         } },
     @{ Name = '铁律表制表符'; Expect = '制表符'; Setup = {
             param($mod, $repoDir)

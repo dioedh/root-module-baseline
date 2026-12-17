@@ -369,6 +369,19 @@ foreach ($t in $targets) {
         $entry.verdict = 'pass'
         Say "[通过] $($t.Name)  用时 ${secs}s  产物 $($artifacts.Count) 个"
         foreach ($a in $artifacts) { Say ("     " + $a.path + "  " + $a.sizeBytes + "B") }
+        # 产物留存（R31）：dist 只留最近 10 个版本，按语义版本排序，不看修改时间
+        if (Test-Path -LiteralPath $dist) {
+            $keepZips = @(Get-ChildItem -LiteralPath $dist -Filter *.zip -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -match '-v(\d+\.\d+\.\d+)\.zip$' } |
+                Sort-Object { [version](([regex]::Match($_.Name, '-v(\d+\.\d+\.\d+)\.zip$')).Groups[1].Value) })
+            if ($keepZips.Count -gt 10) {
+                $dropZips = @($keepZips[0..($keepZips.Count - 11)])
+                foreach ($dz in $dropZips) {
+                    Remove-Item -LiteralPath $dz.FullName -Force -ErrorAction SilentlyContinue
+                    Say ("     [留存] 删旧包 " + $dz.Name)
+                }
+            }
+        }
     } else {
         $entry.verdict = 'fail'
         if ($overallExit -lt 1) { $overallExit = 1 }
