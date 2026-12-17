@@ -1,5 +1,5 @@
 # 模块基线 · 打包前静态检查
-# suite: 35
+# suite: 36
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -1554,6 +1554,18 @@ if ((Test-Path -LiteralPath $panelCgi) -and $panelPort) {
         Add-Result 'FAIL' ("面板鉴权：CGI 没有校验面板令牌（httpd.token）；绑 127.0.0.1 不构成身份校验，无 Referer 即绕过（§21.1 / R33）")
     } else {
         Add-Result 'OK' ("面板鉴权通过：开面板生成令牌、CGI 首段校验、缺失即 403（端口 $panelPort 只绑回环）")
+    }
+    # 令牌光有还不够：地址里必须带 ?t=，否则面板打得开、每个接口都 403，用户看到的是白面板。
+    # 实测 v1.4.7：action.sh 打开浏览器用的是 /?v=<时间戳>，令牌被丢掉，面板整页不可用。
+    $urlBad=@()
+    foreach ($ln in ($actTxt -split "`n")) {
+        if ($ln -match 'am\s+start\b' -and $ln -match '127\.0\.0\.1' -and $ln -notmatch 't=') { $urlBad += 'am start 打开的地址' }
+        elseif ($ln -match 'echo\s+.*面板.*127\.0\.0\.1' -and $ln -notmatch 't=') { $urlBad += '打印的面板地址' }
+    }
+    if ($urlBad.Count -gt 0) {
+        Add-Result 'FAIL' ('面板地址：' + (($urlBad | Select-Object -Unique) -join '、') + ' 没有带 ?t= 令牌；面板能打开但接口一律 403，用户看到的是白面板（§21.1 / R33）')
+    } else {
+        Add-Result 'OK' '面板地址带令牌：打开浏览器与打印地址的链接都含 ?t='
     }
 } else {
     Add-Result 'OK' '没有本地 HTTP 面板，跳过面板鉴权'

@@ -243,6 +243,14 @@ $probes = @(
             New-Item -ItemType Directory -Force -Path $cgi > $null
             [IO.File]::WriteAllText((Join-Path $cgi 'api'), "#!/system/bin/sh`n", (New-Object Text.UTF8Encoding($false)))
             [IO.File]::WriteAllText((Join-Path $mod 'action.sh'), "#!/system/bin/sh`nPORT=8099`nsetsid /system/bin/httpd -p 127.0.0.1:`$PORT`n", (New-Object Text.UTF8Encoding($false)))
+        } },    @{ Name = '面板地址丢令牌'; Expect = '面板地址'; Setup = {
+            param($mod)
+            # 令牌、CGI 校验都在，只有打开浏览器那条链接丢了 ?t=：面板整页 403。
+            $cgi = Join-Path $mod 'panel\cgi-bin'
+            New-Item -ItemType Directory -Force -Path $cgi > $null
+            [IO.File]::WriteAllText((Join-Path $cgi 'api'), "#!/system/bin/sh`nTK=`$(cat /data/adb/dns-filter/run/httpd.token)`n", (New-Object Text.UTF8Encoding($false)))
+            $a = "#!/system/bin/sh`nprintf '%s' x > /data/adb/dns-filter/run/httpd.token`nsetsid /system/bin/httpd -p 127.0.0.1:8099 -h panel`nam start -a android.intent.action.VIEW -d `"http://127.0.0.1:8099/?v=1`"`n"
+            [IO.File]::WriteAllText((Join-Path $mod 'action.sh'), $a, (New-Object Text.UTF8Encoding($false)))
         } },    @{ Name = '骨架探针落后要点名'; Expect = '覆盖面不全'; Setup = {
             param($mod, $top)
             New-Item -ItemType Directory -Force -Path (Join-Path $top 'tools') > $null
