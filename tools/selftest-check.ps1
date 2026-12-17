@@ -1,4 +1,4 @@
-﻿# 检测套件自检（反向探针）
+# 检测套件自检（反向探针）
 # 用法: .\tools\selftest-check.ps1 [-Keep] [-Only <探针名>]
 # 原理：把骨架复制到临时目录，逐个埋一个已知缺陷，跑 check.ps1，看它有没有点名。
 # 判据改了却没跟上，这里会红；探针没红，说明判据已经失效。
@@ -200,7 +200,50 @@ $probes = @(
             $fw = "# 薄包装转发器：探针只在骨架里`n& '$top\tools\selftest-check.ps1' -Check (Join-Path `$PSScriptRoot 'check.ps1')"
             Set-Content -LiteralPath (Join-Path $mod 'tools\selftest-check.ps1') -Value $fw -Encoding utf8
         } },
-    @{ Name = '骨架探针落后要点名'; Expect = '覆盖面不全'; Setup = {
+    @{ Name = '套件落后判失败'; Expect = '检测套件落后于骨架'; Setup = {
+            param($mod, $top)
+            # 同仓向上解析要求「大纲.md + 模块基线\tools\check.ps1」同目录；
+            # 探针里的模块就是这个 模块基线，骨架会解析到模块自己那份，比对被跳过、永远漏检。
+            # 所以：拿掉 大纲.md 让解析走 $env:MODULE_SKELETON，再放一份高套件的骨架过去。
+            Remove-Item -LiteralPath (Join-Path $top '大纲.md') -Force -ErrorAction SilentlyContinue
+            $sk = Join-Path $top 'skel\模块基线'
+            New-Item -ItemType Directory -Force -Path (Join-Path $sk 'tools') > $null
+            $src = [IO.File]::ReadAllText((Join-Path $mod 'tools\check.ps1'))
+            $hi = [regex]::Replace($src, '(?m)^# suite:\s*\d+', '# suite: 99')
+            [IO.File]::WriteAllText((Join-Path $sk 'tools\check.ps1'), $hi, (New-Object Text.UTF8Encoding($false)))
+            $env:MODULE_SKELETON = Join-Path $top 'skel'
+            $c = Join-Path $mod 'tools\check.ps1'
+            $lo = [regex]::Replace($src, '(?m)^# suite:\s*\d+', '# suite: 1')
+            [IO.File]::WriteAllText($c, $lo, (New-Object Text.UTF8Encoding($false)))
+        } },    @{ Name = '权限根因 umask 缺失'; Expect = '权限根因'; Setup = {
+            param($mod)
+            $f = Join-Path $mod 'service.sh'
+            $t = [IO.File]::ReadAllText($f)
+            $t = [regex]::Replace($t, '(?m)^\s*umask\s+0[0-7]{2,3}\s*$', '')
+            [IO.File]::WriteAllText($f, $t, (New-Object Text.UTF8Encoding($false)))
+        } },
+    @{ Name = '面板回环无令牌'; Expect = '面板鉴权'; Setup = {
+            param($mod)
+            $cgi = Join-Path $mod 'panel\cgi-bin'
+            New-Item -ItemType Directory -Force -Path $cgi > $null
+            [IO.File]::WriteAllText((Join-Path $cgi 'api'), "#!/system/bin/sh`n", (New-Object Text.UTF8Encoding($false)))
+            [IO.File]::WriteAllText((Join-Path $mod 'action.sh'), "#!/system/bin/sh`nsetsid /system/bin/httpd -p 127.0.0.1:8099`n", (New-Object Text.UTF8Encoding($false)))
+        } },    @{ Name = '行尾不同不算被改过'; ExpectNot = '内容与骨架不同'; Setup = {
+            param($mod)
+            # sync-to-module 把 .ps1 写成 CRLF+BOM；骨架源是 LF 无 BOM。
+            # ⑦ 段按字节比会永远报「内容与骨架不同」——这条探针守的是按文本比。
+            $f = Join-Path $mod 'tools\check.ps1'
+            $s = [IO.File]::ReadAllText($f)
+            $s = ($s.TrimStart([char]0xFEFF) -replace "`r`n", "`n") -replace "`n", "`r`n"
+            [IO.File]::WriteAllText($f, $s, (New-Object Text.UTF8Encoding($true)))
+        } },    @{ Name = '面板端口是变量也判'; Expect = '面板鉴权'; Setup = {
+            param($mod)
+            # 端口写成 $PORT 时，只认数字的判据会把整段跳过，等于没这条判据。
+            $cgi = Join-Path $mod 'panel\cgi-bin'
+            New-Item -ItemType Directory -Force -Path $cgi > $null
+            [IO.File]::WriteAllText((Join-Path $cgi 'api'), "#!/system/bin/sh`n", (New-Object Text.UTF8Encoding($false)))
+            [IO.File]::WriteAllText((Join-Path $mod 'action.sh'), "#!/system/bin/sh`nPORT=8099`nsetsid /system/bin/httpd -p 127.0.0.1:`$PORT`n", (New-Object Text.UTF8Encoding($false)))
+        } },    @{ Name = '骨架探针落后要点名'; Expect = '覆盖面不全'; Setup = {
             param($mod, $top)
             New-Item -ItemType Directory -Force -Path (Join-Path $top 'tools') > $null
             Copy-Item -LiteralPath (Join-Path $repo 'tools\selftest-check.ps1') -Destination (Join-Path $top 'tools\selftest-check.ps1') -Force

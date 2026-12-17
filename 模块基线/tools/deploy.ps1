@@ -97,6 +97,9 @@ if ([string]::IsNullOrWhiteSpace($Zip)) {
             Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
     if (-not $Zip) { throw 'dist 下没有 zip，先打包' }
 }
+$distDir = Join-Path $Root 'dist'
+$distZipCount = @(Get-ChildItem -LiteralPath $distDir -Filter *.zip -File -ErrorAction SilentlyContinue).Count
+if ($distZipCount -le 1) { Write-Output "[提示] dist 只有 $distZipCount 个 zip，没有上一版包作回退锚点；本次出问题只能改代码回退，建议动手改之前先打一个基线包留存（执行者约束 §28）" }
 if (-not (Test-Path -LiteralPath $Zip)) { throw "找不到包：$Zip" }
 $Zip = (Resolve-Path -LiteralPath $Zip).Path
 $zipSize = [math]::Round((Get-Item -LiteralPath $Zip).Length / 1KB, 1)

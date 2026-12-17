@@ -1,5 +1,5 @@
-﻿# 模块基线 · 打包前静态检查
-# suite: 30
+# 模块基线 · 打包前静态检查
+# suite: 35
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -921,11 +921,22 @@ if (-not ($skCheck -and (Test-Path -LiteralPath $skCheck))) {
     $m2 = Select-String -LiteralPath $myCheck -Pattern '^# suite:\s*(\d+)' | Select-Object -First 1
     if ($m2) { $myN = [int]$m2.Matches[0].Groups[1].Value }
     if ($myN -lt $skN) {
-        Add-Result 'WARN' ("检测套件落后于骨架（模块 $myN / 骨架 $skN）：新判据没进这个模块，用 tools\sync-to-module.ps1 同步")
+        # 落后判失败而不是警告：套件落后等于新判据没进这个模块，那段规范对它就等于不存在。
+        # 警告可以一直挂着不动，"及时更新"就落不了地；这里有一键修复路径（sync-to-module.ps1），
+        # 红是可解的，不是无解的红。
+        Add-Result 'FAIL' ("检测套件落后于骨架（模块 $myN / 骨架 $skN）：新判据没进这个模块，本次改动内就要同步，不许攒着；用 tools\sync-to-module.ps1 同步")
     } elseif ($myN -gt $skN) {
         Add-Result 'WARN' ("检测套件比骨架还新（模块 $myN / 骨架 $skN）：该把改动回抬骨架了")
     } else {
-        $sameHash = (Get-FileHash -LiteralPath $skCheck -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $myCheck -Algorithm SHA256).Hash
+        # 按规范化文本比对，不按字节：sync-to-module 把目标写成 CRLF+BOM（.ps1 约定），
+        # 骨架源是 LF 无 BOM，比字节会永远报「内容不同」，把真缺陷淹在噪声里。
+        $normTx = {
+            param($p)
+            $s = [IO.File]::ReadAllText($p)
+            $s = $s.TrimStart([char]0xFEFF)
+            ($s -replace "`r`n", "`n").TrimEnd()
+        }
+        $sameHash = (& $normTx $skCheck) -eq (& $normTx $myCheck)
         if ($sameHash) {
             Add-Result 'OK' "检测套件与骨架同步（$myN，内容一致）"
         } else {
@@ -1497,6 +1508,55 @@ if ($null -eq $repoRoot2 -or -not (Test-Path -LiteralPath (Join-Path $repoRoot2 
             Add-Result 'OK' '仓库里没有工具本体与解压残渣，只放清单'
         }
     }
+}
+# 33) 权限根因：权限由进程 umask 决定，不能靠调用方的默认值（R33）
+#     实测：adb/su 侧 umask 常见 000，`mkdir -p` 直接建成 777、`>>` 建成 666；
+#     §21.1 写了 other 位不许写，但只在脚本里查字面量 chmod 拦不住——
+#     真正决定权限的是 umask，脚本一个字没写照样违例（v1.4.5 就是这样漏的）。
+#     判据：任何 .sh 里出现 mkdir，本文件必须显式设 umask。
+$umaskBad = @()
+foreach ($f in $shFiles) {
+    $tx = [IO.File]::ReadAllText($f.FullName)
+    if ($tx -notmatch '(?m)(?:^|[;&|(]\s*)mkdir\s') { continue }
+    if ($tx -match '(?m)^\s*umask\s+[0-7]{3,4}') { continue }
+    $umaskBad += $f.FullName.Substring($Root.Length + 1)
+}
+if ($umaskBad.Count -gt 0) {
+    Add-Result 'FAIL' ('权限根因：' + (($umaskBad | Select-Object -First 5) -join '、') + ' 用 mkdir 建目录却没显式 umask；adb/su 侧 umask 000 时会直接建成 777、日志 666（§21.1 / R33）。在脚本开头加 umask 022，并在启动时修既有权限')
+} else {
+    Add-Result 'OK' '权限根因通过：建目录的脚本都显式设了 umask，不靠调用方的默认值'
+}
+
+# 34) 面板鉴权：绑回环不等于有身份（R33）
+#     127.0.0.1 只证明请求来自本机；同机任意 App 都能连，原生请求不带 Referer
+#     就绕过了来源校验。有本地面板就必须有只属于本次会话的令牌。
+$panelCgi = Join-Path $Root 'panel\cgi-bin'
+$actFile = Join-Path $Root 'action.sh'
+$panelPort = $null
+$actTxt = ''
+if (Test-Path -LiteralPath $actFile) {
+    $actTxt = [IO.File]::ReadAllText($actFile)
+    # 端口可能写成变量（`httpd -p 127.0.0.1:$PORT`），只认数字会把整段判据跳过，
+    # 那样「有面板就必须有令牌」等于不存在——这里按「起没起 httpd」判，端口原样带进文案。
+    if ($actTxt -match 'httpd\s+-p\s+(127\.0\.0\.1:)(\S+)') { $panelPort = $Matches[2] }
+    elseif ($actTxt -match 'httpd\s+-p\s+(\S+)') { $panelPort = $Matches[1] }
+    elseif ($actTxt -match 'httpd\b') { $panelPort = '未声明' }
+}
+if ((Test-Path -LiteralPath $panelCgi) -and $panelPort) {
+    $genToken = ($actTxt -match 'httpd\.token')
+    $cgiToken = $false
+    foreach ($cf in @(Get-ChildItem -LiteralPath $panelCgi -File -ErrorAction SilentlyContinue)) {
+        if ([IO.File]::ReadAllText($cf.FullName) -match 'httpd\.token') { $cgiToken = $true }
+    }
+    if (-not $genToken) {
+        Add-Result 'FAIL' ("面板鉴权：action.sh 起 httpd(端口 $panelPort) 但不生成面板令牌（httpd.token）；同机任意 App 都能读订阅链接、规则与日志（§21.1 / R33）")
+    } elseif (-not $cgiToken) {
+        Add-Result 'FAIL' ("面板鉴权：CGI 没有校验面板令牌（httpd.token）；绑 127.0.0.1 不构成身份校验，无 Referer 即绕过（§21.1 / R33）")
+    } else {
+        Add-Result 'OK' ("面板鉴权通过：开面板生成令牌、CGI 首段校验、缺失即 403（端口 $panelPort 只绑回环）")
+    }
+} else {
+    Add-Result 'OK' '没有本地 HTTP 面板，跳过面板鉴权'
 }
 # 28) 输出
 $out | ForEach-Object { Write-Output $_ }
