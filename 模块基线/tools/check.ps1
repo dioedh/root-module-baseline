@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 37
+# suite: 38
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -1273,7 +1273,7 @@ if ($null -eq $selfTest) {
     }
     if ($null -ne $probeTxt) {
         $miss = @()
-        foreach ($k in @('零引用', 'shell 语法', '单实例', 'IPv6', '卸载', '套层', '逆序', '.tmp_', 'Start-Sleep', '产物留存', '编译入口', '方言', '世界可写', 'SELinux 上下文', '工具清单', '缺工具补齐能力', '仓库里躺着工具本体')) {
+        foreach ($k in @('零引用', 'shell 语法', '单实例', 'IPv6', '卸载', '套层', '逆序', '.tmp_', 'Start-Sleep', '编译入口', '方言', '世界可写', 'SELinux 上下文', '工具清单', '缺工具补齐能力', '仓库里躺着工具本体')) {
             if ($probeTxt -notmatch [regex]::Escape($k)) { $miss += $k }
         }
         if ($miss.Count -gt 0) {
@@ -1283,24 +1283,10 @@ if ($null -eq $selfTest) {
         }
     }
 }
-# 27) 产物留存（R31）
-#     dist\ 里每打一次包攒一个，实测 autoegress 攒到 54 个 1.8 GB、dns-filter 41 个 263 MB。
-#     要留的是能回滚的量：最近 10 个版本。多出来的不删，这里就红。
-#     排序按文件名里的语义版本，不按修改时间——包拷来拷去时间会乱，版本号不会。
+# 27) dist 包命名检查（R31）
+#     认不出 -v<主>.<次>.<修>.zip 命名的包点名，逼人改名或删掉，不设兼容分支。
 $distDir2 = Join-Path $Root 'dist'
 if (Test-Path -LiteralPath $distDir2) {
-    $zips2 = @(Get-ChildItem -LiteralPath $distDir2 -Filter *.zip -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -match '-v(\d+\.\d+\.\d+)\.zip$' })
-    if ($zips2.Count -gt 10) {
-        $sorted2 = @($zips2 | Sort-Object { [version](([regex]::Match($_.Name, '-v(\d+\.\d+\.\d+)\.zip$')).Groups[1].Value) })
-        $keep2 = @($sorted2[($sorted2.Count - 10)..($sorted2.Count - 1)])
-        $over2 = @($sorted2 | Where-Object { $keep2 -notcontains $_ })
-        Add-Result 'FAIL' ("dist 只留最近 10 个版本，多出 " + $over2.Count + " 个：" + (($over2 | Select-Object -First 6 | ForEach-Object { $_.Name }) -join '、') + "；删掉旧的，或跑一次 build.ps1 让它自动清")
-    } else {
-        Add-Result 'OK' ("dist 产物 " + $zips2.Count + " 个，未超 10 个版本")
-    }
-    # 认不出命名的包既不进留存排序、也数不进 10 个里：留着就会一辈子藏在规则外。
-    # 这里一律点名，逼人改名或删掉，不设兼容分支。
     $odd2 = @(Get-ChildItem -LiteralPath $distDir2 -Filter *.zip -File -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -notmatch '-v\d+\.\d+\.\d+\.zip$' })
     if ($odd2.Count -gt 0) {

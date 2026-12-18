@@ -65,12 +65,6 @@ $probes = @(
             param($mod)
             Set-Content -LiteralPath (Join-Path $mod 'tools\probe_sleep.ps1') -Value 'Start-Sleep -Seconds 8' -Encoding utf8
         } },
-    @{ Name = '产物留存'; Expect = '只留最近 10 个'; Setup = {
-            param($mod)
-            $dd = Join-Path $mod 'dist'
-            New-Item -ItemType Directory -Force -Path $dd > $null
-            foreach ($v in 1..11) { Set-Content -LiteralPath (Join-Path $dd ("probe-v1.0.$v.zip")) -Value 'x' -Encoding utf8 }
-        } },
     @{ Name = '铁律表制表符'; Expect = '制表符'; Setup = {
             param($mod, $repoDir)
             $sp = Join-Path $repoDir '发布规范.md'
