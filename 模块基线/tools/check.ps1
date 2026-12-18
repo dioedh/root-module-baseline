@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 39
+# suite: 40
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -1273,7 +1273,7 @@ if ($null -eq $selfTest) {
     }
     if ($null -ne $probeTxt) {
         $miss = @()
-        foreach ($k in @('零引用', 'shell 语法', '单实例', 'IPv6', '卸载', '套层', '逆序', '.tmp_', 'Start-Sleep', '学习表', '编译入口', '方言', '世界可写', 'SELinux 上下文', '工具清单', '缺工具补齐能力', '仓库里躺着工具本体')) {
+        foreach ($k in @('零引用', 'shell 语法', '单实例', 'IPv6', '卸载', '套层', '逆序', '.tmp_', 'Start-Sleep', '学习表', '两套并存', '编译入口', '方言', '世界可写', 'SELinux 上下文', '工具清单', '缺工具补齐能力', '仓库里躺着工具本体')) {
             if ($probeTxt -notmatch [regex]::Escape($k)) { $miss += $k }
         }
         if ($miss.Count -gt 0) {
@@ -1582,6 +1582,20 @@ if ($learnHits.Count -gt 0) {
     Add-Result 'FAIL' ("发现学习表类机制（§30）：" + (($learnHits | Select-Object -First 6) -join '、') + "；判定只许来自随包发布的显式规则，把这张表删掉，别用另一张表盖住它")
 } else {
     Add-Result 'OK' ("未发现学习表类机制（扫了 " + $shAll.Count + " 个 .sh）：判定只来自随包发布的显式配置")
+}
+# 36) 打补丁 / 两套并存（§3.4 压症状、§3.5 兜底）：形式层判据
+#     改名留旧实现是"兜底"最常见的落地方式：包内同时躺着 service.sh 与 service_old.sh，
+#     主路径坏了就切旧的那套顶上，谁在跑哪一套没人说得清。这一条只拦形式。
+#     "改的是不是导致问题的那处判断"机器判不了，仍然只能人看（§3.4 第 5 段）。
+$dupImpl = @()
+foreach ($f3 in @(Get-ChildItem -LiteralPath $Root -Recurse -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -match '\.(sh|ps1|bash)$' })) {
+    if ($f3.Name -match '(_old|_bak|_backup|_legacy|_orig)(\.|$)|\.(bak|orig)$|~$') { $dupImpl += $f3.Name }
+}
+if ($dupImpl.Count -gt 0) {
+    Add-Result 'FAIL' ("包内留着两套并存实现（§3.4 / §3.5）：" + (($dupImpl | Select-Object -First 6) -join '、') + "；旧实现直接删掉——靠另一套顶上就是兜底，主路径的问题还在")
+} else {
+    Add-Result 'OK' '没有并存两套实现：包内看不到 _old / _bak / _backup / _legacy 命名的旧实现'
 }
 # 28) 输出
 $out | ForEach-Object { Write-Output $_ }

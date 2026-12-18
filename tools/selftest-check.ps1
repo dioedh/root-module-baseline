@@ -69,6 +69,10 @@ $probes = @(
             param($mod)
             Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value '# 学习表：把跑通的 IP 记下来，下次直接用' -Encoding utf8
         } },
+    @{ Name = '两套并存实现'; Expect = '两套并存'; Setup = {
+            param($mod)
+            Set-Content -LiteralPath (Join-Path $mod 'service_old.sh') -Value '#!/system/bin/sh' -Encoding utf8
+        } },
     @{ Name = '铁律表制表符'; Expect = '制表符'; Setup = {
             param($mod, $repoDir)
             $sp = Join-Path $repoDir '发布规范.md'
