@@ -72,6 +72,9 @@ $probes = @(
     @{ Name = '两套并存实现'; Expect = '两套并存'; Setup = {
             param($mod)
             Set-Content -LiteralPath (Join-Path $mod 'service_old.sh') -Value '#!/system/bin/sh' -Encoding utf8
+        } },    @{ Name = '跨模块写别人数据目录'; Expect = '碰到别的模块的数据目录'; Setup = {
+            param($mod)
+            Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'echo x > /data/adb/othermod/run/x.log' -Encoding utf8
         } },
     @{ Name = '铁律表制表符'; Expect = '制表符'; Setup = {
             param($mod, $repoDir)
