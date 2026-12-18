@@ -65,6 +65,10 @@ $probes = @(
             param($mod)
             Set-Content -LiteralPath (Join-Path $mod 'tools\probe_sleep.ps1') -Value 'Start-Sleep -Seconds 8' -Encoding utf8
         } },
+    @{ Name = '学习表机制'; Expect = '学习表'; Setup = {
+            param($mod)
+            Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value '# 学习表：把跑通的 IP 记下来，下次直接用' -Encoding utf8
+        } },
     @{ Name = '铁律表制表符'; Expect = '制表符'; Setup = {
             param($mod, $repoDir)
             $sp = Join-Path $repoDir '发布规范.md'

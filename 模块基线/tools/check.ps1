@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 38
+# suite: 39
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -1273,7 +1273,7 @@ if ($null -eq $selfTest) {
     }
     if ($null -ne $probeTxt) {
         $miss = @()
-        foreach ($k in @('零引用', 'shell 语法', '单实例', 'IPv6', '卸载', '套层', '逆序', '.tmp_', 'Start-Sleep', '编译入口', '方言', '世界可写', 'SELinux 上下文', '工具清单', '缺工具补齐能力', '仓库里躺着工具本体')) {
+        foreach ($k in @('零引用', 'shell 语法', '单实例', 'IPv6', '卸载', '套层', '逆序', '.tmp_', 'Start-Sleep', '学习表', '编译入口', '方言', '世界可写', 'SELinux 上下文', '工具清单', '缺工具补齐能力', '仓库里躺着工具本体')) {
             if ($probeTxt -notmatch [regex]::Escape($k)) { $miss += $k }
         }
         if ($miss.Count -gt 0) {
@@ -1555,6 +1555,33 @@ if ((Test-Path -LiteralPath $panelCgi) -and $panelPort) {
     }
 } else {
     Add-Result 'OK' '没有本地 HTTP 面板，跳过面板鉴权'
+}
+# 35) 禁止学习表（§30）：模块不许把运行期观察到的东西攒成持久表，再据此改判定
+#     判定只许来自随包发布的显式配置——换台干净设备装同一个包，行为必须一样。
+#     静态只认显式标记；改个名字藏着的学习表判不出来，只能人看代码（§30）。
+#     只扫 .sh：判据本体的 .ps1 自己带着这些词，扫进去就是自伤。
+$learnRules = @(
+    @{ Re = '学习表'; Desc = '学习表' },
+    @{ Re = '自学习'; Desc = '自学习' },
+    @{ Re = 'learn[_-]?table'; Desc = 'learn_table' },
+    @{ Re = 'learned[_-]'; Desc = 'learned_*' },
+    @{ Re = '\.learn\b'; Desc = '.learn' }
+)
+$learnHits = @()
+$shAll = @(Get-ChildItem -LiteralPath $Root -Recurse -Filter *.sh -File -ErrorAction SilentlyContinue)
+foreach ($sf in $shAll) {
+    $lnNo = 0
+    foreach ($sLine in [IO.File]::ReadAllLines($sf.FullName)) {
+        $lnNo++
+        foreach ($lr in $learnRules) {
+            if ($sLine -match $lr.Re) { $learnHits += ("{0}:{1} {2}" -f $sf.Name, $lnNo, $lr.Desc); break }
+        }
+    }
+}
+if ($learnHits.Count -gt 0) {
+    Add-Result 'FAIL' ("发现学习表类机制（§30）：" + (($learnHits | Select-Object -First 6) -join '、') + "；判定只许来自随包发布的显式规则，把这张表删掉，别用另一张表盖住它")
+} else {
+    Add-Result 'OK' ("未发现学习表类机制（扫了 " + $shAll.Count + " 个 .sh）：判定只来自随包发布的显式配置")
 }
 # 28) 输出
 $out | ForEach-Object { Write-Output $_ }
