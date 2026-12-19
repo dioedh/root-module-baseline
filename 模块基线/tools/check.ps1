@@ -667,7 +667,11 @@ if ($tmpFiles.Count -gt 0) {
 #     dot-source 在同一作用域执行，里面可以直接用 $Root、$out、Add-Result。
 #     约定：骨架升级只覆盖 check.ps1，check.local.ps1 永不覆盖——
 #     公共判据归骨架、私有判据归模块，两边分开放，升级与私有互不影响。
-$localCheck = Join-Path $PSScriptRoot 'check.local.ps1'
+# 找的是被检查目录的 tools\check.local.ps1，不是脚本自己所在目录。selftest 会把
+# -Root 指向一份夹具，此时脚本仍在模块 tools 下：跟着 $PSScriptRoot 找，就把本模块
+# 私有判据加载进了夹具——夹具没有 lib/*.sh，判据全红，于是「满 5 版本未上传」提醒
+# 被 FAIL 闸门压掉，文案不含「未上传仓库」，探针判成漏检。判据范围跟 $Root 才一致。
+$localCheck = Join-Path (Join-Path $Root 'tools') 'check.local.ps1'
 if (Test-Path -LiteralPath $localCheck) {
     $localFail0 = $script:fail
     . $localCheck
