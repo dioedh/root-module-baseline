@@ -97,9 +97,17 @@ $probes = @(
             New-Item -ItemType Directory -Force -Path (Join-Path $mod 'tools') > $null
             Set-Content -LiteralPath (Join-Path $mod 'tools\probe_adb.ps1') -Value '& $adb shell "su -c ''id -u''"' -Encoding utf8
         } },
-    @{ Name = '卸载不清数据'; Expect = '没看到清'; Setup = {
+    @{ Name = '卸载不清数据'; Expect = '没清'; Setup = {
             param($mod)
             Set-Content -LiteralPath (Join-Path $mod 'uninstall.sh') -Value '#!/system/bin/sh\necho bye' -Encoding utf8
+        } },
+    @{ Name = 'service.d 脚本未回收'; Expect = 'service.d 脚本'; Setup = {
+            param($mod)
+            Set-Content -LiteralPath (Join-Path $mod 'uninstall.sh') -Value '#!/system/bin/sh\nrm -rf /data/adb/probe' -Encoding utf8
+        } },
+    @{ Name = 'tmp 释放未清'; Expect = '/data/local/tmp'; Setup = {
+            param($mod)
+            Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'echo x > /data/local/tmp/probe.tmp' -Encoding utf8
         } },
     @{ Name = '独立模块上传提醒'; Expect = '未上传仓库'; Setup = {
             param($mod, $top)

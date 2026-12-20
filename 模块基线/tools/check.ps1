@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 42
+# suite: 44
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -673,10 +673,21 @@ if ($tmpFiles.Count -gt 0) {
 # 被 FAIL 闸门压掉，文案不含「未上传仓库」，探针判成漏检。判据范围跟 $Root 才一致。
 $localCheck = Join-Path (Join-Path $Root 'tools') 'check.local.ps1'
 if (Test-Path -LiteralPath $localCheck) {
-    $localFail0 = $script:fail
-    . $localCheck
-    if ($script:fail -eq $localFail0) {
-        Add-Result 'OK' '模块私有判据（tools\check.local.ps1）全部通过'
+    # 先解析、再执行：私有判据脚本一旦语法崩（写成无 BOM 的 UTF-8、引号/括号写坏），
+    # dot-source 只会抛一条解析错误，而 $script:fail 不增加——于是这里照旧打「全部通过」，
+    # 整份私有判据静默失效，几十条判据等于没跑。历史真事：v5.9.1 把 check.local.ps1
+    # 覆写成无 BOM UTF-8，中文全崩成乱码，检查仍报 0 项失败 0 项警告。
+    # 所以先过 Parser：语法不通过就 FAIL 并说明「未执行」，绝不静默放行。
+    $parseErrs = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile($localCheck, [ref]$null, [ref]$parseErrs)
+    if ($parseErrs -and $parseErrs.Count -gt 0) {
+        Add-Result 'FAIL' ("私有判据脚本语法不通过（{0} 处，首处第 {1} 行：{2}）——整份私有判据未执行，结论不可信" -f $parseErrs.Count, $parseErrs[0].Extent.StartLineNumber, $parseErrs[0].Message)
+    } else {
+        $localFail0 = $script:fail
+        . $localCheck
+        if ($script:fail -eq $localFail0) {
+            Add-Result 'OK' '模块私有判据（tools\check.local.ps1）全部通过'
+        }
     }
 }
 
@@ -1253,7 +1264,25 @@ if (-not (Test-Path -LiteralPath $uni)) {
     if ($ut -match '(?m)^\s*(?!#)[^\n]*\brm\s+-rf?\s+[^\n]*(?:/data/adb/(?!modules\b)|\$(?:DATA|DATA_DIR|MOD_DATA)\b)') {
         Add-Result 'OK' 'uninstall.sh 会清理运行数据（/data/adb/ 下的模块数据目录）'
     } else {
-        Add-Result 'WARN' 'uninstall.sh 里没看到清 /data/adb/ 下模块数据的语句：确认卸载后运行数据是否残留'
+        Add-Result 'FAIL' 'uninstall.sh 没清 /data/adb/ 下模块数据目录：卸载后运行数据残留，零残留口径下不接受'
+    }
+    # 带 boot-completed.sh 时 MMT 会把它复制进 /data/adb/service.d/；卸载脚本必须按 id
+    # 回收，否则旧脚本脱离模块目录，升级和卸载都带不走，每次开机仍被拉起。
+    $hasBoot = Test-Path -LiteralPath (Join-Path $Root 'boot-completed.sh')
+    if ($hasBoot -and -not [bool]($ut -match 'service\.d')) {
+        Add-Result 'FAIL' '带 boot-completed.sh（会被复制进 service.d）但 uninstall.sh 没回收 service.d 脚本：卸载后旧脚本每次开机仍被拉起'
+    }
+    # 安装侧释放到 /data/local/tmp 的临时文件，卸载必须清；否则残留。
+    $tmpRel = @()
+    foreach ($f in $scanSh) {
+        foreach ($line in (Get-Content -LiteralPath $f.FullName -Encoding UTF8)) {
+            $code = $line -replace '^\s*#.*$', '' -replace '\s+#.*$', ''
+            if ($code -match '/data/local/tmp') { $tmpRel += $f.Name }
+        }
+    }
+    $tmpRel = @($tmpRel | Sort-Object -Unique)
+    if ($tmpRel.Count -gt 0 -and -not [bool]($ut -match '/data/local/tmp')) {
+        Add-Result 'FAIL' ('安装侧往 /data/local/tmp 释放文件（' + ($tmpRel -join '、') + '），uninstall.sh 没清：卸载后临时文件残留')
     }
 }
 
