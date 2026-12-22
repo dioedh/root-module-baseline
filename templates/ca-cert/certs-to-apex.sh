@@ -75,7 +75,7 @@ for f in "$TMP"/*; do
     mv -f "$f" "$SYS/$(basename "$f")" 2>/dev/null || true
 done
 chown 0:0 "$SYS"/* 2>/dev/null || true
-chmod 0644 "$SYS"/* 2>/dev/null || true
+chmod 0755 "$SYS"/* 2>/dev/null || true
 # 标签错的话，挂进进程也读不到
 chcon u:object_r:system_file:s0 "$SYS"/* 2>/dev/null || restorecon -R "$SYS" 2>/dev/null || true
 rm -rf "$TMP"

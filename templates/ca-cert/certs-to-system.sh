@@ -58,14 +58,14 @@ for u in /data/misc/user/*; do
                 echo '-----END CERTIFICATE-----'
             } > "$target" 2>/dev/null || continue
         fi
-        chmod 0644 "$target" 2>/dev/null || true
+        chmod 0755 "$target" 2>/dev/null || true
         n_usr=$((n_usr + 1))
     done
 done
 
 # 权限与 SELinux 标签：标签不对，挂上去系统也读不到
 chown 0:0 "$DST"/* 2>/dev/null || true
-chmod 0644 "$DST"/* 2>/dev/null || true
+chmod 0755 "$DST"/* 2>/dev/null || true
 chcon u:object_r:system_file:s0 "$DST" 2>/dev/null || restorecon -R "$DST" 2>/dev/null || true
 
 log "完成：系统库 $n_sys 个，用户证书 $n_usr 个，落到 $DST（重启后生效）"

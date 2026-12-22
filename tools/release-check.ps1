@@ -367,7 +367,7 @@ if ($targetZip) {
                 }
             }
         }
-    # 6.5 包内 .sh 权限：Magisk 会按包内权限落盘，丢成 644 时脚本调不起来
+    # 6.5 包内 .sh 权限：Magisk 会按包内权限落盘，不是 755 时脚本调不起来
         #     Windows 打的包通常没有权限位（值为 0），那种情况跳过不报。
         $permBad = @()
         foreach ($n in $names) {

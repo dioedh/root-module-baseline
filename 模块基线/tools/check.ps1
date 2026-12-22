@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 44
+# suite: 45
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -1175,6 +1175,7 @@ if ($bashBad -eq 0) { Add-Result 'OK' 'shell 方言扫描通过：未发现 mksh
 #     已出过：加速器 dnsfilter 两个实例相隔 5 秒启动，白名单从此不生效。
 #     ① 派生常驻进程（nohup / setsid / 后台 &）的模块必须有二选一：
 #        目录锁（mkdir 抢锁 / flock）或 argv 身份校验（读 /proc/<pid>/cmdline 比对）；二者皆无判 FAIL。
+#        单实例在启动入口成立，第二实例启动即退；禁后台巡检减实例（§13 / §26）。
 #     ② 派生了常驻进程但没有内存看护（VmRSS / RSS）判 WARN：不会立刻坏，但会慢慢拖死设备。
 $spawnPat = '(?m)nohup\s|setsid\s|start-stop-daemon|&\s*$'
 $lockPat = 'mkdir\s+[^\n]*lock|flock|exec\s+9>|set\s+-C|lockd'
@@ -1325,7 +1326,7 @@ if ($null -eq $selfTest) {
     }
     if ($null -ne $probeTxt) {
         $miss = @()
-        foreach ($k in @('零引用', 'shell 语法', '单实例', 'IPv6', '卸载', '套层', '逆序', '.tmp_', 'Start-Sleep', '学习表', '两套并存', '跨模块', '编译入口', '方言', '世界可写', 'SELinux 上下文', '工具清单', '缺工具补齐能力', '仓库里躺着工具本体')) {
+        foreach ($k in @('零引用', 'shell 语法', '单实例', 'IPv6', '卸载', '套层', '逆序', '.tmp_', 'Start-Sleep', '学习表', '两套并存', '跨模块', '编译入口', '方言', '世界可写', '非 0755', 'SELinux 上下文', '工具清单', '缺工具补齐能力', '仓库里躺着工具本体')) {
             if ($probeTxt -notmatch [regex]::Escape($k)) { $miss += $k }
         }
         if ($miss.Count -gt 0) {
@@ -1349,9 +1350,10 @@ if (Test-Path -LiteralPath $distDir2) {
 # 31) 权限与 SELinux（R33）
 #     口径对照 topjohnwu/Magisk scripts/util_functions.sh 的 set_perm()：
 #     属主属组 → chmod 权限位 → chcon 上下文（缺省 u:object_r:system_file:s0）。
-#     本静态段只拦两类本地能判的：世界可写权限位、SELinux 上下文格式写错。
+#     本静态段只拦三类本地能判的：世界可写权限位、非 0755 字面量、SELinux 上下文格式写错。
 #     bin/ 下二进制有没有在 customize.sh 里 set_perm 0755，静态关联不准，留人工复核。
 $permBad = 0
+$nonStd = 0
 $ctxBad = 0
 foreach ($f in $shFiles) {
     $plines = [IO.File]::ReadAllLines($f.FullName)
@@ -1364,8 +1366,13 @@ foreach ($f in $shFiles) {
             $otherVal = [Convert]::ToInt32($perm.Substring($perm.Length - 1), 8)
             if (($otherVal -band 2) -ne 0) {
                 $permBad++
-                Add-Result 'FAIL' ("权限过宽（世界可写）: " + $f.FullName.Substring($Root.Length + 1) + ':' + ($pi + 1) + " → chmod $perm；other 位不许写，日志/配置按 0644/0600/0660 给")
+                Add-Result 'FAIL' ("权限过宽（世界可写）: " + $f.FullName.Substring($Root.Length + 1) + ':' + ($pi + 1) + " → chmod $perm；other 位不许写，模块内文件统一 0755")
             }
+        }
+        # 非 0755 字面量：模块内文件统一 0755，0644/0600/0660 分层口径已废弃。只在 chmod / set_perm 行判，变量权限放行。
+        if ($p -match 'chmod|set_perm' -and $p -match '0644\b|0600\b|0660\b|\b644\b|\b600\b|\b660\b') {
+            $nonStd++
+            Add-Result 'FAIL' ("非 0755 权限位: " + $f.FullName.Substring($Root.Length + 1) + ':' + ($pi + 1) + " → $p；模块内文件统一 0755")
         }
         # SELinux 上下文字面量必须是 u:object_r:<label>:s0。变量传参（chcon "$_ctx"）放行。
         if ($p -match 'chcon\s' -and $p -match 'u:') {
@@ -1378,6 +1385,7 @@ foreach ($f in $shFiles) {
     }
 }
 if ($permBad -eq 0) { Add-Result 'OK' '权限位扫描通过：未发现世界可写（other 写位）' }
+if ($nonStd -eq 0) { Add-Result 'OK' '权限位扫描通过：未发现非 0755 字面量（统一 0755）' }
 if ($ctxBad -eq 0) { Add-Result 'OK' 'SELinux 上下文格式通过：字面量上下文均为 u:object_r:<label>:s0' }
 
 # 29) 设备命令传递（R33）

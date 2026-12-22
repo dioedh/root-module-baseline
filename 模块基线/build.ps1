@@ -99,8 +99,7 @@ try {
         if ($excludeExt -contains $f.Extension.ToLower()) { $skip = $true }
         if ($skip) { continue }
 
-        $isExec = ($rel -match '\.sh$') -or ($rel -match 'META-INF/com/google/android/(update-binary|updater-script)')
-        $mode = if ($isExec) { [Convert]::ToInt32('100755', 8) } else { [Convert]::ToInt32('100644', 8) }
+        $mode = [Convert]::ToInt32('100755', 8)
 
         $entry = $zip.CreateEntry($rel, [IO.Compression.CompressionLevel]::Optimal)
         $entry.LastWriteTime = $f.LastWriteTime
@@ -137,7 +136,7 @@ try {
     )
     $ib = [Text.Encoding]::UTF8.GetBytes(($infoLines -join "`n") + "`n")
     $bi = $zip.CreateEntry('build-info.txt', [IO.Compression.CompressionLevel]::Optimal)
-    $bi.ExternalAttributes = [int]([Convert]::ToInt32('100644', 8) -shl 16)
+    $bi.ExternalAttributes = [int]([Convert]::ToInt32('100755', 8) -shl 16)
     $bs = $bi.Open()
     $bs.Write($ib, 0, $ib.Length)
     $bs.Dispose()

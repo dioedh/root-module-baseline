@@ -61,7 +61,7 @@ for f in "$@"; do
                 ;;
         esac
         cp -f "$f" "$DST/$name"
-        chmod 0644 "$DST/$name"
+        chmod 0755 "$DST/$name"
         chown 0:0 "$DST/$name" 2>/dev/null || true
         echo "已装: $name"
         ok=$((ok + 1))
@@ -83,7 +83,7 @@ for f in "$@"; do
     fi
 
     cp -f "$pem" "$DST/$h.0"
-    chmod 0644 "$DST/$h.0"
+    chmod 0755 "$DST/$h.0"
     chown 0:0 "$DST/$h.0" 2>/dev/null || true
     subj=$(openssl x509 -in "$pem" -noout -subject 2>/dev/null | sed 's/^subject=//')
     echo "已装: $name → $h.0  ($subj)"

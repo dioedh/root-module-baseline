@@ -160,6 +160,10 @@ $probes = @(
             param($mod)
             Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'chmod 777 "$X" 2>/dev/null' -Encoding utf8
         } },
+    @{ Name = '非 0755 权限位'; Expect = '非 0755'; Setup = {
+            param($mod)
+            Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'set_perm "$X" 0 0 0644' -Encoding utf8
+        } },
     @{ Name = 'SELinux 上下文格式错'; Expect = 'SELinux 上下文格式错'; Setup = {
             param($mod)
             Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'chcon u:object_r:vendor_file "$X" 2>/dev/null' -Encoding utf8
