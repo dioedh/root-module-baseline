@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 45
+# suite: 46
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -1016,7 +1016,7 @@ if ($isSkel) {
 $lifecycleNames = @('service.sh', 'post-fs-data.sh', 'boot-completed.sh', 'customize.sh', 'uninstall.sh', 'action.sh', 'verify.sh', 'build.ps1', 'check.ps1', 'check.local.ps1')
 # 手动入口：靠人敲的脚本没有调用点，按名字登记，否则会被误判成死代码。
 # 只许登记人直接执行的工具，业务逻辑脚本不许往这里加。
-$manualEntry = @('install.ps1', 'deploy.ps1', 'restart.ps1', 'mark-uploaded.ps1', 'release-check.ps1', 'run-3x.ps1', 'selftest-check.ps1', 'sync-to-module.ps1', 'verify-upload.ps1')
+$manualEntry = @('install.ps1', 'deploy.ps1', 'restart.ps1', 'mark-uploaded.ps1', 'release-check.ps1', 'run-3x.ps1', 'selftest-check.ps1', 'sync-to-module.ps1', 'verify-upload.ps1', 'accept.ps1')
 $lifecycleNames = @($lifecycleNames + $manualEntry)
 # -LiteralPath 下 -Include 不生效（通配过滤只作用于 -Path），扩展名必须在 Where-Object 里判，
 # 否则非代码文件（.md/.txt/.json/...）会被一起纳进死代码扫描，把人读文档误判成零引用。
@@ -1327,7 +1327,7 @@ if ($null -eq $selfTest) {
     }
     if ($null -ne $probeTxt) {
         $miss = @()
-        foreach ($k in @('零引用', 'shell 语法', '单实例', 'IPv6', '卸载', '套层', '逆序', '.tmp_', 'Start-Sleep', '学习表', '两套并存', '跨模块', '编译入口', '方言', '世界可写', '非 0755', 'SELinux 上下文', '工具清单', '缺工具补齐能力', '仓库里躺着工具本体')) {
+        foreach ($k in @('零引用', 'shell 语法', '单实例', 'IPv6', '卸载', '套层', '逆序', '.tmp_', 'Start-Sleep', '学习表', '两套并存', '跨模块', '真重启', '编译入口', '方言', '世界可写', '非 0755', 'SELinux 上下文', '工具清单', '缺工具补齐能力', '仓库里躺着工具本体')) {
             if ($probeTxt -notmatch [regex]::Escape($k)) { $miss += $k }
         }
         if ($miss.Count -gt 0) {
@@ -1688,7 +1688,38 @@ if ($crossHits.Count -gt 0) {
     Add-Result 'FAIL' ("碰到别的模块的数据目录（§31）：" + (($crossHits | Select-Object -First 6) -join '、') + "；一个模块只处理自己那一个域，别人的目录不读不写")
 } else {
     Add-Result 'OK' '没有跨模块写别人的数据目录：只碰自己的 /data/adb/<id>'
-}# 28) 输出
+}
+
+# 38) 真重启只归验收流程（§15）
+#     热重启重启的是进程，安装收尾只做一次热激活，两者都不碰设备重启；真重启只在验收链路里
+#     出现一次，入口是骨架根 tools\accept.ps1。别的脚本里冒出 reboot，就是又拿"重启设备"去顶
+#     某个流程的收尾或救场，属 §3.5 兜底禁令的落地形态——静态能拦就先拦。
+#     只扫 PowerShell：设备侧脚本（base64 传过去的 sh、二进制里的 reboot）静态看不到，人守。
+$rbUsers = @()
+$rbRoots = @($Root)
+if ($repoRoot -and ($repoRoot.TrimEnd('\') -ne $Root.TrimEnd('\'))) { $rbRoots += $repoRoot }
+foreach ($rbRoot in $rbRoots) {
+    $rbFiles = @(Get-ChildItem -LiteralPath $rbRoot -Recurse -File -Filter *.ps1 -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -notmatch '\\dist\\|\\\.git\\' })
+    foreach ($f in $rbFiles) {
+        # 判据自身与自检脚本里必然提到 reboot（本段说明与探针），跳过
+        if ($f.Name -in @('accept.ps1', 'check.ps1', 'selftest-check.ps1')) { continue }
+        $lns = [IO.File]::ReadAllText($f.FullName) -split "`n"
+        for ($i = 0; $i -lt $lns.Count; $i++) {
+            $ln = $lns[$i]
+            if ($ln -match '^\s*#') { continue }
+            if ($ln -notmatch '(?i)\breboot\b') { continue }
+            if ($ln -notmatch '(?i)(?:adb(?:\.exe)?|\$adb|\$Adb|\bDev\b)') { continue }
+            $rbUsers += ($f.FullName.Substring($rbRoot.Length + 1) + ':' + ($i + 1))
+        }
+    }
+}
+if ($rbUsers.Count -gt 0) {
+    Add-Result 'FAIL' ('真重启写进了非验收入口（§15）：' + (($rbUsers | Select-Object -First 6) -join '、') + '；真重启只许出现在 tools\accept.ps1，热重启与安装收尾都不碰设备重启')
+} else {
+    Add-Result 'OK' '真重启只归验收流程入口：热重启 / 装机 / 检测脚本里没有重启设备的调用'
+}
+# 28) 输出
 $out | ForEach-Object { Write-Output $_ }
 Write-Output ("--- 检查结束: {0} 项失败, {1} 项警告 ---" -f $script:fail, $script:warn)
 if ($script:fail -gt 0) { exit 1 } else { exit 0 }

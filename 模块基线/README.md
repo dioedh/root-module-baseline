@@ -20,7 +20,7 @@
 └─ tools/
     ├─ check.ps1                  打包前静态检查（只看本地文件，不碰设备）
     ├─ deploy.ps1                 一键装机（走 Magisk 官方安装器）
-    ├─ restart.ps1                热重启入口进程并探活一次，秒级返回，不重启设备
+    ├─ restart.ps1                热重启入口进程并探活一次，秒级返回
     └─ verify.ps1                 装机后运行时检测（只看设备状态，不读源码）
 ```
 
@@ -114,14 +114,14 @@
 .\tools\deploy.ps1             # 装最新包，走 Magisk 官方安装器
 .\tools\deploy.ps1 -Activate   # 装完立刻生效（无 system 替换时）
 .\tools\deploy.ps1 -Zip x.zip  # 指定包
-.\tools\restart.ps1             # 热重启本模块入口进程并探活一次（不重启设备）
+.\tools\restart.ps1             # 热重启本模块入口进程并探活一次
 ```
 
 只调两次 adb，但安装流程一步不省：`customize.sh`、权限、`modules_update` 中转、`update` 标记全按 Magisk 原生逻辑走，与手动刷 zip 完全一致。实测 0.7–1.3 秒。
 
 Magisk 装完是进 `modules_update`，重启才合并。`-Activate` 对无实质 `system/` 替换的模块直接合并、删 `update` 标记、拉起 `service.sh`，当场生效；有 system 替换则拒绝并提示必须重启。**脚本绝不重启设备。**
 
-`restart.ps1` 只停掉本模块入口进程、后台脱离重拉 `service.sh` 并探活一次，路径上不空等、不挂长等待，禁真重启设备；它只看进程回没回来，功能验收仍走 `verify.ps1`。
+`restart.ps1` 只停掉本模块入口进程、后台脱离重拉 `service.sh` 并探活一次，路径上不空等、不挂长等待；它只看进程回没回来，功能验收仍走 `verify.ps1`。
 
 ## 覆盖安装
 

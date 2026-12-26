@@ -76,6 +76,11 @@ $probes = @(
             param($mod)
             Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'echo x > /data/adb/othermod/run/x.log' -Encoding utf8
         } },
+    @{ Name = '真重启只归验收流程'; Expect = '真重启写进了非验收入口'; Setup = {
+            param($mod)
+            New-Item -ItemType Directory -Force -Path (Join-Path $mod 'tools') > $null
+            Set-Content -LiteralPath (Join-Path $mod 'tools\probe_reboot.ps1') -Value '& $Adb -s $dev reboot' -Encoding utf8
+        } },
     @{ Name = '铁律表制表符'; Expect = '制表符'; Setup = {
             param($mod, $repoDir)
             $sp = Join-Path $repoDir '发布规范.md'
