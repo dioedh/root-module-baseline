@@ -1,4 +1,4 @@
-# 验收流程：打包 → 装机 → 真重启 → 按模块自身规定的顺序跑检测
+﻿# 验收流程：打包 → 装机 → 真重启 → 按模块自身规定的顺序跑检测
 #
 # 用法:
 #   .\tools\accept.ps1 -Root .\modules\<id>                 # 一条链跑完，出结论与退出码
@@ -45,7 +45,7 @@ function Stage([string]$name, [string]$state, [string]$msg) {
 # ---- 0. 模块目录与线别 ----
 if ([string]::IsNullOrWhiteSpace($Root)) {
     # 不给 -Root 时只认「仓库根下恰好一个模块」这一种情形。多个就报出来让人指定：
-    # 猜错等于拿别的模块打包装机，还要陪一轮真重启，代价比多敲一个参数高得多。
+    # 猜错等于拿别的模块打包装机，整条验收链白跑一遍，比多敲一个参数贵得多。
     $mods = @(Get-ChildItem -LiteralPath (Join-Path $repo 'modules') -Directory -ErrorAction SilentlyContinue)
     if ($mods.Count -ne 1) {
         throw ("模块目录不止一个（" + (@($mods | ForEach-Object { $_.Name }) -join ', ') + "），用 -Root 指定：.\tools\accept.ps1 -Root .\modules\<id>")
