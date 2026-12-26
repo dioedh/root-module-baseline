@@ -6,6 +6,21 @@
 
 ## 2026-12-26
 
+- **新增 `PC移植规范.md`：手机模块搬到 Windows 桌面的移植口径（PC 端只做托盘）**
+  - 起因：已经做好的手机侧模块（如加速模块）要搬到电脑上用，手机侧不需要的功能该删、电脑侧需要的功能该补；PC 端不做主窗口 UI，只做一个系统托盘，托盘里就开机自启、启动后自动启动内部功能、手动关闭这几项。
+  - 口径：产物只有程序 + `%APPDATA%\<id>\` 数据目录，交互面只有托盘；手机侧专属（生命周期脚本、`/data/adb`、面具「操作」页、adb 装机、真重启验收、iptables / nft / SNI 分片 / 证书注入）一律删净、不留桩不留开关；业务内核（候选池、吞吐判定、排序导出、配置读写）原样搬、逻辑不动。
+  - 托盘四件套顺序固定：状态行（只读）→ 开机自启 → 启动后自动启动 <功能名> → 手动关闭；关闭 = 停功能 + 撤图标 + 释放互斥体三步退出，不许假关闭。
+  - 开机自启只写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`（值名 = 模块 id，值带 `/autostart`），不写 HKLM、不建计划任务、不建启动夹快捷方式；并写明边界：`Run` 键管的是「用户登录之后」，不承诺开机即跑。自动起功能要求「进程由自启拉起 且 开关二为开」两个条件同时成立，双击启动不自动起。
+  - 补的「PC 上躲不掉的那几条」，口径取自 GitHub 同类项目的实测实现（只搬口径、不搬代码）：
+    - 单实例用命名事件，第二实例先唤起已有实例再退；另留 `/restart` 参数供自我重启绕开自身锁（参照 `2dust/v2rayN` 的 `Program.cs`）。
+    - 权限模型：主程序普通权限，需管理员的能力拆成一次性提权的独立组件，且提权组件只执行自己目录里管理员批准的副本，不执行 exe 旁边的文件（参照 `clash-verge-rev` 的 `core/service.rs`）。
+    - 动了系统状态（系统代理 `Internet Settings`、hosts、DNS、防火墙、路由、证书库）先快照、退出还原、启动时清上次强杀留下的残留（参照 `ProxySettingWindows.cs` 的 ProxyEnable / ProxyServer / ProxyOverride / AutoConfigURL 与 PerConn / RAS 口径）。
+    - 主入口最外层兜异常并落日志：循环起来之前抛的异常不留任何痕迹；日志脱敏、锁带 pid + 启动时间防僵尸锁。
+    - 自更新才做更新校验：清单带 sha256 / size、只收 https、下完先比大小再比哈希、解到 staging 且 staging 已存在即拒、条目必须落在根内（参照 `WebUpdatePackageStager.cs`）。
+    - 环境事件（换网 / 唤醒 / 注销）必须响应，重连退避的次数与间隔双封顶。
+  - 判据逐条写明「怎么验 / 谁保证」（十三条，人守为主，手机侧残留扫描可由 release-check 的 PC 段机器判）；与 R01–R34 的沿用与不适用逐项列明；PC 端程序自己不许重启 / 注销 / 关机，与 §15 手机侧"验收可以真重启"不冲突。
+  - 落地：新增根文档 `PC移植规范.md`（十四节）；`大纲.md` 1.2 公共层与 2.1 仓库根职责表各收一条索引；`发布规范.md` 产物覆盖段补一句「PC 端另见 `PC移植规范.md`」。
+
 - **修掉验收链跑出来的两个真缺陷：`boot-completed.sh` 装完丢失、打点用脏时钟被误判"没跑"**
   - 起因：`tools\accept.ps1` 首次真机跑通后，`verify.ps1` 报"本次未执行：post-fs-data、boot-completed"，而设备上根本没有 `boot-completed.sh`；`run/pfd.end` 内容是 `48137274`（1971 年）。
   - 缺陷一（脚本丢失）：`common\functions.sh` 的 `install_script -b` 在 Magisk 侧把 `boot-completed.sh` 复制到 `service.d` 再删源文件，而 Magisk 从 v26.2 起已不执行 `service.d` / `post-fs-data.d`，复制失败也照样删 → 脚本彻底消失，开机完成打点永远不写。
