@@ -18,9 +18,15 @@ $Module = (Resolve-Path -LiteralPath $Module).Path
 #   ② 独立模块仓库：源码在 build\、README.md 与 dist\ 在仓库根
 # 以前只认 ①，对 ② 会把 README 与 dist 全判成"没有"，等于三条警告凭空冒出来。
 $script:RepoRoot = $Module
-if (-not (Test-Path -LiteralPath (Join-Path $Module 'module.prop'))) {
+# Magisk zip 模块身份只认 module.prop（根 / build\）。
+$propPath = $null
+foreach ($rel in @('module.prop', (Join-Path 'build' 'module.prop'))) {
+    $p = Join-Path $Module $rel
+    if (Test-Path -LiteralPath $p) { $propPath = $p; break }
+}
+if (-not $propPath) {
     $srcDir = Join-Path $Module 'build'
-    if (Test-Path -LiteralPath (Join-Path $srcDir 'module.prop')) { $Module = $srcDir }
+    if (Test-Path -LiteralPath (Join-Path $srcDir 'module.prop')) { $Module = $srcDir; $propPath = Join-Path $srcDir 'module.prop' }
 }
 if (-not (Test-Path -LiteralPath (Join-Path $script:RepoRoot 'README.md'))) {
     $script:RepoRoot = $Module
@@ -72,9 +78,14 @@ function Get-GitUtf8Line {
 }
 
 # ---- 1. 身份 ----
-$propPath = Join-Path $Module 'module.prop'
-if (-not (Test-Path -LiteralPath $propPath)) {
-    Write-Output "[FAIL] 找不到 module.prop：$propPath"
+if (-not $propPath) {
+    # LSP / APK 模块：身份在 AndroidManifest.xml，不走 Magisk zip 发布检查，不在这里判失败。
+    if (Test-Path -LiteralPath (Join-Path $Module 'AndroidManifest.xml')) {
+        Write-Output '[SKIP] 非 Magisk zip 模块（LSP/APK，身份在 AndroidManifest.xml），跳过 Magisk 发布检查'
+        Write-Output '--- 检查结束: 0 项失败, 0 项警告 ---'
+        exit 0
+    }
+    Write-Output "[FAIL] 找不到 module.prop（根 / build\ 都没有）：$Module"
     Write-Output '--- 检查结束: 1 项失败, 0 项警告 ---'
     exit 1
 }
