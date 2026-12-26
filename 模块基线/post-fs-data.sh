@@ -41,7 +41,12 @@ case "$_ID" in
 esac
 _RUN=/data/adb/$_ID/run
 [ -n "$_ID" ] && mkdir -p "$_RUN" 2>/dev/null
-[ -n "$_ID" ] && echo "$(date +%s)" > "$_RUN/pfd.start" 2>/dev/null
+# 打点不写时钟时间：post-fs-data 阶段系统时钟还没和网络 / RTC 对齐，date +%s 会落一个
+# 1971 年的脏值，verify 拿它跟"本次开机时刻"比就永远判成没跑过（真跑过也看不见）。
+# 首字段写 boot_id（每次重启都换），第二字段写开机秒数（/proc/uptime，不受时钟摆布）。
+_BOOT=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+_UP=$(cut -d. -f1 /proc/uptime 2>/dev/null)
+[ -n "$_ID" ] && echo "$_BOOT $_UP" > "$_RUN/pfd.start" 2>/dev/null
 # ---- 打点结束 ----
 
 # 你的逻辑写在下面。默认什么都不做。
@@ -52,5 +57,6 @@ _RUN=/data/adb/$_ID/run
 # $? 是上面最后一条命令的退出码。默认模板里上面没有业务命令，
 # 记到的其实是打点自身的结果；把逻辑写进来之后它才代表你的退出码。
 _rc=$?
-[ -n "$_ID" ] && echo "$(date +%s) $_rc" > "$_RUN/pfd.end" 2>/dev/null
+_UP=$(cut -d. -f1 /proc/uptime 2>/dev/null)
+[ -n "$_ID" ] && echo "$_BOOT $_UP $_rc" > "$_RUN/pfd.end" 2>/dev/null
 # ---- 打点结束 ----

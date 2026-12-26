@@ -153,16 +153,20 @@ Magisk 装完是进 `modules_update`，重启才合并。`-Activate` 对无实�
 |---|---|---|
 | 安装 | 模块在不在设备上 | `/data/adb/modules/<id>/module.prop`，并比对版本 |
 | 启用 | 有没有被禁用或卡在待重启 | `disable` / `remove` / `update` 三个标记文件 |
-| 执行 | 生命周期脚本跑没跑、卡在哪一步 | 数据目录下的打点 `/data/adb/<id>/run/<stage>.start` 与 `.end` |
+| 执行 | 生命周期脚本跑没跑、卡在哪一步 | 数据目录下的打点 `/data/adb/<id>/run/<stage>.start` 与 `.end`，按打点里的 `boot_id` 认本次开机 |
 | 进程 | daemon 是否存活 | `ps` 里名字含 id 的进程（仅参考，改名或秒退属正常） |
 | 功能 | 功能到底可不可用 | 根目录 `verify.sh` 输出的「名称\|OK\|说明」 |
 | 日志 | 最近有没有异常 | `logcat` 过滤 + `/data/adb/<id>/run\|log/*.log` 尾部 |
 
-**打点机制**：三个生命周期脚本在进入和退出时各写一个时间戳文件到 `/data/adb/<id>/run/`，不写模块目录。
+**打点机制**：三个生命周期脚本在进入和退出时各写一个打点文件到 `/data/adb/<id>/run/`，不写模块目录。文件首字段是 `boot_id`（`/proc/sys/kernel/random/boot_id`，每次重启都会换），第二字段是开机秒数（`/proc/uptime`），`.end` 后面再跟退出码。
 
 - 一个 `.start` 都没有 → 本次开机从未执行（没重启、被禁用、或目录不可写）
+- `boot_id` 与本次开机不符 → 那是上一次开机留下的，本次没跑
 - 有 `.start` 没有 `.end` → 中途退出，或被 `post-fs-data` 的 10 秒上限强杀
-- 时间戳早于本次开机时刻 → 那是上一次开机留下的，本次没跑
+
+**为什么打点不写时钟时间**：`post-fs-data` 阶段系统时钟还没和网络 / RTC 对齐，`date +%s` 会落一个 1971 年的脏值（实测 `pfd.end` 内容是 `48137274`），拿它跟"本次开机时刻"比就永远判成"本次没跑过"，真跑过也看不见。`boot_id` 不受时钟摆布，是唯一干净的开机标识。
+
+**boot-completed 的落地路径**：KernelSU / APatch 有原生 `/data/adb/boot-completed.d/`，安装器把 `boot-completed.sh` 放过去；Magisk 没有这个通道（v26.2 起连 `service.d` / `post-fs-data.d` 都不再执行，往那儿放就是永不运行的死文件），所以 Magisk 侧脚本留在模块目录，由 `service.sh` 在 `sys.boot_completed=1` 之后拉起来——一份脚本两种管理器共用，安装器不再"先复制到别处、再删源文件"。
 
 光看进程判断不了这些：脚本执行完就退出，进程常常秒退，`ps` 抓不到。时序只能靠打点。所以**生命周期脚本里那两段打点不要删**，删了 `verify.ps1` 只能报"未见执行记录"，说不出卡在哪一步。
 

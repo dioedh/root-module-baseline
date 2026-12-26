@@ -29,7 +29,9 @@ $probes = @(
         } },
     @{ Name = '单实例与 IPv6'; Expect = '双实例'; Setup = {
             param($mod)
-            Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'nohup sleep 60 >/dev/null 2>&1 &' -Encoding utf8
+            # 骨架 service.sh 现在自带目录锁（等开机完成那段），探针要先去掉它，
+            # 否则"没有锁就必须报双实例"这条前提不成立，探针永远不触发
+            Set-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'nohup sleep 60 >/dev/null 2>&1 &' -Encoding utf8
         } },
     @{ Name = 'IPv4 单栈未声明 v6'; Expect = '对 IPv6 没有任何处置'; Setup = {
             param($mod)
@@ -95,7 +97,14 @@ $probes = @(
         } },
     @{ Name = '后台派生单实例'; Expect = '双实例'; Setup = {
             param($mod)
-            Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'sleep 30 &' -Encoding utf8
+            Set-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'sleep 30 &' -Encoding utf8
+        } },
+    @{ Name = '常驻无内存看护'; Expect = '内存看护'; Setup = {
+            param($mod)
+            # 有锁（单实例过关）+ 无界常驻（没有次数上限）+ 没有 VmRSS：② 必须照样报 WARN，
+            # 证明"一次性等待豁免内存看护"没把真常驻一起放过
+            Set-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'mkdir lock.d 2>/dev/null' -Encoding utf8
+            Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value '( while true; do sleep 5; done ) &' -Encoding utf8
         } },
     @{ Name = '设备命令传递'; Expect = '设备命令传递'; Setup = {
             param($mod)

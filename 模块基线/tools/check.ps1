@@ -1185,6 +1185,11 @@ $rssPat = 'VmRSS|RSS|rss'
 $shAll = ''
 foreach ($f in $shFiles) { $shAll += $corpus[$f.FullName] + "`n" }
 $spawns = [bool]($shAll -match $spawnPat)
+# R28 的 ① 管的是"代表模块的常驻入口进程"、② 管的是"常驻进程的内存看护"。有次数上限的派生
+# （例如「等 sys.boot_completed，最多等 N 次就退」这种开机完成等待）不是常驻进程：它最多活几十秒
+# 就自己退了，内存看护对它没有意义，硬塞一段 VmRSS 轮询是凑数。锁照样要——热重启重拉 service.sh
+# 会撞上同一份等待，抢不到锁就不重复拉（见下方 ①）。
+$boundedSpawn = [bool]($shAll -match '-ge\s+\d+\s*\]\s*&&\s*(exit|break)')
 if (-not $spawns) {
     Add-Result 'OK' '未派生常驻进程（纯安装期模块），单实例与资源看护不适用'
 } else {
@@ -1198,7 +1203,9 @@ if (-not $spawns) {
     } else {
         Add-Result 'FAIL' '派生了常驻进程，却既没有目录锁也没有 argv 身份校验：重复启动会产生双实例，抢端口/抢锁后表现为随机不可用'
     }
-    if ($shAll -match $rssPat) {
+    if ($boundedSpawn) {
+        Add-Result 'OK' '派生的是一次性等待进程（设了次数上限、跑完自退），内存看护不适用'
+    } elseif ($shAll -match $rssPat) {
         Add-Result 'OK' '有内存看护代码（VmRSS / RSS）'
     } else {
         Add-Result 'WARN' '派生了常驻进程，但没有内存看护（VmRSS / RSS）：内核跑飞时没人拉回来（mosdns 曾涨到 7.45 GB 拖死设备）'
@@ -1668,7 +1675,8 @@ $selfId = ''
 if ($prop.ContainsKey('id')) { $selfId = $prop['id'] }
 $crossHits = @()
 if ($selfId) {
-    $sysDirRe = '^(magisk|modules|modules_update|service\.d|post-fs-data\.d|module)$'
+    # boot-completed.d 与 service.d / post-fs-data.d 同性质：管理器自己的钩子目录，不是别人的模块数据目录
+    $sysDirRe = '^(magisk|modules|modules_update|service\.d|post-fs-data\.d|boot-completed\.d|module)$'
     foreach ($sf5 in $shAll) {
         $ln5 = 0
         foreach ($l5 in [IO.File]::ReadAllLines($sf5.FullName, [Text.Encoding]::UTF8)) {

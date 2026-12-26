@@ -6,6 +6,16 @@
 
 ## 2026-12-26
 
+- **修掉验收链跑出来的两个真缺陷：`boot-completed.sh` 装完丢失、打点用脏时钟被误判"没跑"**
+  - 起因：`tools\accept.ps1` 首次真机跑通后，`verify.ps1` 报"本次未执行：post-fs-data、boot-completed"，而设备上根本没有 `boot-completed.sh`；`run/pfd.end` 内容是 `48137274`（1971 年）。
+  - 缺陷一（脚本丢失）：`common\functions.sh` 的 `install_script -b` 在 Magisk 侧把 `boot-completed.sh` 复制到 `service.d` 再删源文件，而 Magisk 从 v26.2 起已不执行 `service.d` / `post-fs-data.d`，复制失败也照样删 → 脚本彻底消失，开机完成打点永远不写。
+    - 改成：Magisk 侧不搬，脚本留在模块目录，由 `service.sh` 在 `sys.boot_completed=1` 之后拉起（带目录锁防热重启重拉撞双实例、300 次封顶防死循环留在设备上）；KernelSU / APatch 仍走原生 `boot-completed.d`。`customize.sh` 顺手清掉两种目录里的旧副本。
+  - 缺陷二（判据被脏时钟骗）：打点原来写 `date +%s`，`post-fs-data` 阶段时钟还没对齐，`verify.ps1` 拿它比"本次开机时刻"必然判"没跑过"。
+    - 改成：首字段写 `boot_id`（每次重启都换）、第二字段写开机秒数（`/proc/uptime`）、`.end` 再跟退出码；`verify.ps1` 用 boot_id 认本次开机、用开机秒数报"开机后 N 秒"，不再依赖设备时钟（连原来那句 `date +%s` 也删了）。旧格式打点判"不是本次开机写的"，并注明是旧格式。
+  - 判据连带：`check.ps1` 第 24 段②把"有次数上限的自退派生"从内存看护要求里排除（R28 原文管的是常驻进程），锁的要求不变；§31 白名单补 `boot-completed.d`（它是管理器钩子目录，不是别人的模块数据目录）。
+  - 自检：`tools\selftest-check.ps1` 新增「常驻无内存看护」探针，并把两条「双实例」探针改成先去掉骨架自带的锁（否则前提不成立、永远不触发），44 个探针 0 漏检。
+  - 真机复核（3B1F57E9B8L740MK）：`boot_id = ec065ad2-…`，`pfd.start = ec065ad2-… 4`、`svc.start = … 8`、`boot.start = … 21`；`verify.ps1` 执行段变成「post-fs-data 开机后 4 秒 ✓ · service 开机后 8 秒 ✓ · boot-completed 开机后 21 秒 ✓」，9 项 0 失败 0 提示。
+
 - **验收流程落地：`tools\accept.ps1` 一条链跑完「打包 → 装机 → 真重启 → 按模块自身顺序检测」**
   - 起因：用户要求把模块验收做成一条固定顺序的流程——先打包、再装机、再真重启，然后按模块自己规定的顺序跑检测；真重启必须落在这条链里，不许散在各个脚本里各自"重启一下"。
   - 口径：四段顺序固定不可调换；任一段断了立刻停，不往下跑。包只由 `tools\build.ps1` 出（R32），安装走官方安装器路径（zip 线 `deploy.ps1`、apk 线 `adb install -r -d`），真重启只此一处并用 `/proc/uptime` 变小作证据，检测只调模块自己的 `tools\verify.ps1` 并按返回行序原样输出。

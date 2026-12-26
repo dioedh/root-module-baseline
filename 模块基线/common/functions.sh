@@ -97,13 +97,12 @@ cp_ch() {
 
 install_script() {
   case "$1" in
-    -b) shift;
-        if $KSU; then
-          local INPATH=$NVBASE/boot-completed.d
-        else
-          local INPATH=$SERVICED
-          sed -i -e '1i (\nwhile [ "$(getprop sys.boot_completed)" != "1" ]; do\n  sleep 1\ndone\nsleep 3\n' -e '$a)&' $1
-        fi;;
+    # boot-completed 只有 KernelSU / APatch 有原生通道（boot-completed.d）。Magisk 从 v26.2 起
+    # 连 service.d / post-fs-data.d 都不再执行，往那儿放等于放个永不运行的死文件。
+    # 早先的写法是「先 cp 到 service.d，再 rm 模块目录里的源文件」，cp 一失败脚本就彻底消失
+    # （开机完成打点永远不写，verify 只能报"本次未执行"，还查不出原因）。现在 Magisk 侧
+    # 留在模块目录，由 service.sh 在 sys.boot_completed=1 之后拉起，一份脚本两种管理器共用。
+    -b) shift; local INPATH=$NVBASE/boot-completed.d;;
     -l) shift; local INPATH=$SERVICED;;
     -p) shift; local INPATH=$POSTFSDATAD;;
     *) local INPATH=$SERVICED;;
@@ -118,7 +117,7 @@ install_script() {
   done
   case $1 in
     "$MODPATH/post-fs-data.sh"|"$MODPATH/service.sh"|"$MODPATH/uninstall.sh") sed -i "s|^MODPATH=.*|MODPATH=\$MODDIR|" $1;; # MODPATH=MODDIR for these scripts (located in module directory)
-    "$MODPATH/boot-completed.sh") $KSU && sed -i "s|^MODPATH=.*|MODPATH=\$MODDIR|" $1 || { cp_ch -n $1 $INPATH/$MODID-$(basename $1) 0755; rm -f $MODPATH/boot-completed.sh; };;
+    "$MODPATH/boot-completed.sh") $KSU && sed -i "s|^MODPATH=.*|MODPATH=\$MODDIR|" $1 ;; # 非 KSU 留在模块目录，由 service.sh 拉起
     *) cp_ch -n $1 $INPATH/$(basename $1) 0755;;
   esac
 }
