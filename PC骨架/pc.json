@@ -1,0 +1,9 @@
+{
+  "id": "pcskeleton",
+  "name": "PC 骨架",
+  "version": "1.0.0",
+  "entry": "src\\App.ps1",
+  "feature": "示例功能",
+  "ownProxyServer": "127.0.0.1:7890",
+  "schemaVersion": 1
+}

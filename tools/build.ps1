@@ -23,7 +23,7 @@
 # 只说编译与落包，不装机、不上传：装机走 deploy.ps1，上传一律人工确认。
 
 param(
-    [ValidateSet('all', '模块基线', 'LSP骨架')]
+    [ValidateSet('all', '模块基线', 'LSP骨架', 'PC骨架')]
     [string]$Line = 'all',
     [string]$Root = '',
     [switch]$NoBump,
@@ -53,6 +53,7 @@ function Say([string]$msg) {
 # ---------- 认线：有 module.prop 是 zip 线，有 xposed 结构是 LSP 线 ----------
 function Get-Kind([string]$dir) {
     if (Test-Path -LiteralPath (Join-Path $dir 'module.prop')) { return 'zip' }
+    if (Test-Path -LiteralPath (Join-Path $dir 'pc.json')) { return 'pc' }
     if (Test-Path -LiteralPath (Join-Path $dir 'AndroidManifest.xml')) { return 'lsp' }
     $sh = @(Get-ChildItem -LiteralPath $dir -Recurse -Filter '*.java' -File -ErrorAction SilentlyContinue)
     if ($sh.Count -gt 0) { return 'lsp' }
@@ -189,6 +190,10 @@ function Get-Required([string]$kind) {
         # zip 线只用 PowerShell 自带的 Compress-Archive，没有外部依赖
         return @()
     }
+    if ($kind -eq 'pc') {
+        # PC 线只用 PowerShell 自带能力（Compress-Archive / WinForms），没有外部工具链
+        return @()
+    }
     if ($kind -eq 'lsp') {
         $bt = Join-Path $tc 'android-14'
         $plat = Join-Path $tc 'android-34\android.jar'
@@ -212,7 +217,7 @@ function Get-Required([string]$kind) {
         if (-not (Test-Path -LiteralPath $plat)) { $list.Add($plat) }
         return $list.ToArray()
     }
-    return @('无法判断这条线属于 zip 还是 lsp：目录里既没有 module.prop，也没有 AndroidManifest.xml / *.java')
+    return @('无法判断这条线：目录里既没有 module.prop / AndroidManifest.xml / *.java，也没有 pc.json')
 }
 
 # ---------- 目标列表 ----------
@@ -223,7 +228,7 @@ if ($Root) {
     $targets.Add([pscustomobject]@{ Name = (Split-Path -Leaf $full); Dir = $full; Kind = (Get-Kind $full) })
 } else {
     $lines = @()
-    if ($Line -eq 'all') { $lines = @('模块基线', 'LSP骨架') } else { $lines = @($Line) }
+    if ($Line -eq 'all') { $lines = @('模块基线', 'LSP骨架', 'PC骨架') } else { $lines = @($Line) }
     foreach ($l in $lines) {
         $d = Join-Path $repo $l
         if (-not (Test-Path -LiteralPath $d)) { continue }

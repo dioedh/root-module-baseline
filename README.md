@@ -24,15 +24,16 @@ git clone https://github.com/dioedh/root-module-baseline.git "D:\工作流目录
 
 | 块 | 位置 | 作用 |
 |---|---|---|
-| **骨架** | `模块基线\`、`LSP骨架\` | 结构正确的最小模块：前者产出 zip（Magisk/KSU/APatch），后者产出 apk（LSPosed） |
+| **骨架** | `模块基线\`、`LSP骨架\`、`PC骨架\` | 结构正确的最小产物：zip（Magisk/KSU/APatch）、apk（LSPosed）、Windows 桌面托盘程序包 |
 | **工具** | `tools\`、`模块基线\tools\`、根目录脚本 | 建模块、检查、打包、装机、发布前检查 |
 | **规范** | 本文件 + `发布规范.md` | 开发约定、发布口径、红线 |
 | **模块** | `modules\` | 实际开发中的模块，每个独立版本号，`modules\*` 不入库 |
 
-两条骨架线产物不同、构建链不同、检查点不同、**验收协议也不同**，完全互不复用：
+三条骨架线产物不同、构建链不同、检查点不同、**验收协议也不同**，完全互不复用：
 
 - `模块基线\` —— zip + 生命周期脚本，效果验收靠模块根目录的 `verify.sh` 输出
 - `LSP骨架\` —— apk + aapt2/javac/d8 构建链，效果验收靠入口类 `log()` 落到 LSPosed 日志
+- `PC骨架\` —— Windows 桌面程序（只做托盘，无主窗口 UI），效果验收靠解包真跑 `-SelfTest` + 真写一次自启键
 
 各自的检查脚本、检测脚本、验收协议都只属于自己那一侧，互相误用会直接报错（找不到对方的必备文件）。别把一边的文件复制到另一边。
 
@@ -73,6 +74,13 @@ git clone https://github.com/dioedh/root-module-baseline.git "D:\工作流目录
 │   ├─ build.ps1        aapt2 → javac → d8 → zipalign → apksigner
 │   ├─ tools\            check.ps1 静态检查 · verify.ps1 运行时检测
 │   └─ dist\            产物 lsp-baseline.apk（不入库）
+├─ PC骨架\             ← Windows 桌面托盘程序骨架，产出 dist\pc-<id>-<version>.zip，细节见 PC骨架\README.md
+│   ├─ pc.json         这条线的清单（id/name/version/entry/feature）
+│   ├─ src\             App.ps1 入口 · Core.ps1 底座 · State.ps1 状态还原 · Tray.ps1 托盘 · Feature.ps1 业务占位
+│   ├─ Start.cmd       启动器（-SelfTest 前台跑自检）
+│   ├─ build.ps1       出包
+│   ├─ tools\           check.ps1 静态 14 段 · verify.ps1 成品 8 项
+│   └─ dist\           产物 pc-<id>-<version>.zip（不入库）
 └─ _上游参考\           MMT-Extended 上游副本（不入库）
 ```
 
@@ -110,6 +118,20 @@ cd .\LSP骨架
 Modern API 的边界也写在那份说明里：没有 `XposedHelpers`、没有资源 hook、模块 App 不再被自己 hook。完整内容见 [`LSP骨架\README.md`](LSP骨架/README.md)。
 
 ---
+
+## 做 PC 端托盘程序
+
+手机侧做完的模块要搬到 Windows 电脑上，走 `PC骨架\`：手机侧专属的（生命周期脚本、`/data/adb`、面具页、adb 装机、真重启验收、iptables/SNI 分片/证书注入）一律删净，业务内核原样搬；PC 端不做主窗口 UI，只做一个托盘，托盘里固定四项——状态行、开机自启、启动后自动启动 `<功能名>`、手动关闭。
+
+```powershell
+cd .\PC骨架
+.\tools\check.ps1            # 静态 14 段
+.\build.ps1                  # 出包到 dist\
+.\tools\verify.ps1           # 成品 8 项（解包真跑 -SelfTest + 真写一次自启键）
+.\Start.cmd                  # 起托盘；-SelfTest 只看装配，-Restart 自我重启
+```
+
+裁剪口径、权限模型（提权组件）、系统状态快照与残留复位、日志与崩溃兜底、更新校验、环境事件、判据与检查清单，全在 [`PC骨架\README.md`](PC骨架/README.md)。
 
 ## 新建一个模块
 
@@ -254,7 +276,7 @@ cd D:\工作流目录\模块开发基线
 
 ## 骨架升级
 
-骨架改动只改骨架目录本身（`模块基线\`、`LSP骨架\`），已建好的模块**不会自动同步**。这是故意的：共享一份 `check.ps1` 看着省事，但那份一旦改坏，所有模块会同时打不出包。
+骨架改动只改骨架目录本身（`模块基线\`、`LSP骨架\`、`PC骨架\`），已建好的模块**不会自动同步**。这是故意的：共享一份 `check.ps1` 看着省事，但那份一旦改坏，所有模块会同时打不出包。
 
 需要同步时只许走工具，禁止手工 `Copy-Item`（R24）：手拷会把源目录塞进目标目录变成 `X\X`，也会把模块私有的编译阶段一起覆盖掉，而且覆盖完不报错。
 

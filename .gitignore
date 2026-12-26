@@ -15,3 +15,5 @@ modules/*
 
 # ---- 本地 Android 工程产物，不入库 ----
 app/
+# ---- PC 线便携数据目录（exe 旁有 portable 标志时落这里） ----
+PC骨架/data/
