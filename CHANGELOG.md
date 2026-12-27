@@ -17,6 +17,7 @@
   - 修判据缺陷两处：① 钩子判据原来 `-match 'selfcheck\.sh'` 会被 `if [ -f "$MODDIR/selfcheck.sh" ]` 这行自己命中，改为只认 `sh / exec sh / . <路径>` 调用行；② 单实例判据原来把模块内所有 `.sh` 拼成一份语料判锁，`selfcheck.sh` 自带的 mkdir 锁把「`service.sh` 没锁」盖住，改为只拼常驻入口 `service.sh` / `post-fs-data.sh`（§28 注释本来就是这么写的）。
   - 探针：`tools\selftest-check.ps1` 新增「自检链没被开机拉起」（删掉拉起行须命中「自检链不合规」），全量 45 探针 0 漏检。
   - 实测：`模块基线\tools\check.ps1` 0 失败 1 警告（`verify.sh` 仍是模板的老警告）；`tools\selftest-check.ps1` 45 / 0。
+  - 另两条线的等价口径：`PC骨架\README.md` 新增「十四之二 自检链在本线的落地」——进程起来、装配完成后先跑一轮再进托盘，`-SelfTest` 是同一段逻辑的前台入口，结论落 `%APPDATA%\<id>\state\selfcheck.txt`，格式与手机侧同一口径；`LSP骨架\README.md` 新增「自检链：模块自己证明自己」——框架加载、作用域首次生效后跑一轮，结论落模块自有数据目录的 `run/selfcheck.txt`。两线当前都还没实现自检入口，判据与实现同一提交进，不先写一条必 FAIL 的判据。
 ## 2026-12-26
 
 - **`PC骨架` 增补移植定级规范：能整段搬的整段搬，搬不了的用 PC 原生等价，且不许自己造车**
