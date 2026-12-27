@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 47
+# suite: 48
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -294,7 +294,27 @@ foreach ($f in $scan) {
     if ($crlf -gt 0) { $encIssues++; Add-Result 'FAIL' "CRLF 换行会导致 shell 执行失败: $rel ($crlf 处)" }
     if ($bom) { $encIssues++; Add-Result 'FAIL' "文件带 UTF-8 BOM，shell 会报错: $rel" }
 }
-if ($encIssues -eq 0) { Add-Result 'OK' '换行符与 BOM 检查通过（全部 LF、无 BOM）' }
+# .ps1 有自己的约定：UTF-8 BOM + CRLF（.editorconfig 里 charset=utf-8-bom）。
+# 以前这里显式排除了 tools\，骨架自己的工具脚本缺 BOM 就一直查不到
+# （2026-12-28 实测：模块基线\tools\verify.ps1 是 16 个 .ps1 里唯一没有 BOM 的）。
+# 只在「被查目录就是骨架自身的 模块基线」时扫 tools\*.ps1：模块包里 tools\ 不进包，
+# 真实模块不因这条红；骨架自己的工具缺 BOM，PowerShell 5.1 会把中文按 GBK 解析崩掉。
+$parentDir = Split-Path -Parent $Root
+$isSkelHere = (Test-Path -LiteralPath (Join-Path $parentDir '大纲.md')) -and
+    (Test-Path -LiteralPath (Join-Path $parentDir 'PC骨架')) -and
+    (Test-Path -LiteralPath (Join-Path $parentDir 'LSP骨架'))
+if ($isSkelHere) {
+    foreach ($f in (Get-ChildItem -LiteralPath (Join-Path $Root 'tools') -Filter *.ps1 -File -ErrorAction SilentlyContinue)) {
+        $b = [IO.File]::ReadAllBytes($f.FullName)
+        $hasBom = ($b.Length -ge 3 -and $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF)
+        $crlf = 0
+        for ($i = 1; $i -lt $b.Length; $i++) { if ($b[$i] -eq 10 -and $b[$i-1] -eq 13) { $crlf++ } }
+        if (-not $hasBom) { $encIssues++; Add-Result 'FAIL' ("脚本缺 UTF-8 BOM（5.1 会把中文按 GBK 解析）: tools\" + $f.Name) }
+        if ($crlf -eq 0) { $encIssues++; Add-Result 'FAIL' ("脚本不是 CRLF 换行: tools\" + $f.Name) }
+    }
+}
+
+if ($encIssues -eq 0) { Add-Result 'OK' '换行符与 BOM 检查通过（模块内 LF 无 BOM；骨架 tools 下 .ps1 带 BOM）' }
 
 # 8) 测试/调试/热更脚本不该进包
 #    模块包会被 Magisk 整体落到设备上，包内每个 .sh 都是"会在手机上执行"的代码。
@@ -810,9 +830,20 @@ if ($null -eq $idxPath) {
     $idxText = [IO.File]::ReadAllText($idxPath, [Text.Encoding]::UTF8)
 
     # ① 索引复述了套件号：数字是副本，必然与脚本首行脱节
-    $dupSuite = [regex]::Matches($idxText, '#\s*suite\s*:?\s*\d+')
-    if ($dupSuite.Count -gt 0) {
-        Add-Result 'FAIL' ('大纲.md 复述了套件号（' + (($dupSuite | ForEach-Object { $_.Value }) -join '、') + '）：数字只许存在脚本首行，索引只能写"见脚本首行"')
+    #    范围不只 大纲.md：根 README 与三条线 README 一样会手抄，
+    #    2026-12-28 实测 README.md 与 PC骨架\README.md 各抄了 14 / 8 两处，旧判据只读 大纲.md 一处都查不到。
+    $dupFiles = New-Object System.Collections.Generic.List[string]
+    foreach ($md in (Get-ChildItem -LiteralPath $repoRoot -Recurse -File -Filter *.md -ErrorAction SilentlyContinue)) {
+        $relMd = $md.FullName.Substring($repoRoot.Length + 1)
+        # 第三方参考、产物目录里的文档不属于本仓库索引
+        if ($relMd -match '^(\.git|_上游参考)\\' -or $relMd -match '\\dist\\') { continue }
+        # CHANGELOG 里的号是「当时涨到几」的事实陈述；执行者约束.md 是条款正文，举例必然出现套件号
+        if ($md.Name -in @('CHANGELOG.md', '执行者约束.md')) { continue }
+        $mt = [IO.File]::ReadAllText($md.FullName, [Text.Encoding]::UTF8)
+        foreach ($h in [regex]::Matches($mt, '#\s*suite\s*:?\s*\d+')) { $dupFiles.Add($relMd + '：' + $h.Value) }
+    }
+    if ($dupFiles.Count -gt 0) {
+        Add-Result 'FAIL' ('索引里手抄了套件号（' + ($dupFiles -join '、') + '）：数字只许存在脚本首行，索引只能写"见脚本首行"')
     } else {
         Add-Result 'OK' '索引未复述套件号（套件号只有脚本首行一处）'
     }
@@ -1341,7 +1372,7 @@ if ($null -eq $selfTest) {
     }
     if ($null -ne $probeTxt) {
         $miss = @()
-        foreach ($k in @('零引用', 'shell 语法', '单实例', 'IPv6', '卸载', '套层', '逆序', '.tmp_', 'Start-Sleep', '学习表', '两套并存', '跨模块', '真重启', '编译入口', '方言', '世界可写', '非 0755', 'SELinux 上下文', '工具清单', '缺工具补齐能力', '仓库里躺着工具本体')) {
+        foreach ($k in @('零引用', 'shell 语法', '单实例', 'IPv6', '卸载', '套层', '逆序', '.tmp_', 'Start-Sleep', '学习表', '两套并存', '跨模块', '真重启', '编译入口', '方言', '世界可写', '非 0755', 'SELinux 上下文', '工具清单', '缺工具补齐能力', '仓库里躺着工具本体', '索引手抄套件号')) {
             if ($probeTxt -notmatch [regex]::Escape($k)) { $miss += $k }
         }
         if ($miss.Count -gt 0) {

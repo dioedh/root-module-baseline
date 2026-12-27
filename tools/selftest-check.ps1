@@ -299,6 +299,15 @@ $probes = @(
             [IO.File]::WriteAllText($sf, $st.Replace('编译入口', '编译X口'), (New-Object Text.UTF8Encoding($false)))
             $fw = "# 薄包装转发器：探针只在骨架里`n& '$top\tools\selftest-check.ps1' -Check (Join-Path `$PSScriptRoot 'check.ps1')"
             Set-Content -LiteralPath (Join-Path $mod 'tools\selftest-check.ps1') -Value $fw -Encoding utf8
+        } },
+    @{ Name = '索引手抄套件号'; Expect = '索引里手抄了套件号'; Setup = {
+            param($mod, $top)
+            # 判据 ① 从 2026-12-28 起扫全仓 .md（不再只读 大纲.md）。往临时骨架的 README 塞一条手抄号，看它点不点名。
+            $rd = Join-Path $top 'README.md'
+            if (Test-Path -LiteralPath $rd) {
+                $cur = [IO.File]::ReadAllText($rd)
+                [IO.File]::WriteAllText($rd, $cur + "`n| 探针 | 静态判据 ``# suite: 999`` |`n", (New-Object Text.UTF8Encoding($false)))
+            }
         } }
 )
 
