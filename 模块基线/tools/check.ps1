@@ -1,5 +1,5 @@
 ﻿# 模块基线 · 打包前静态检查
-# suite: 46
+# suite: 47
 # 用法: .\tools\check.ps1 [-Root <模块目录>]
 param([string]$Root = '')
 
@@ -1184,7 +1184,14 @@ $identPat = '/proc/[^\n]*cmdline|is_guard|\bargv\b'
 $rssPat = 'VmRSS|RSS|rss'
 $shAll = ''
 foreach ($f in $shFiles) { $shAll += $corpus[$f.FullName] + "`n" }
-$spawns = [bool]($shAll -match $spawnPat)
+# 单实例判据只看「代表模块的常驻入口」service.sh / post-fs-data.sh：拼全文会把别的脚本的锁
+# 算到入口头上（selfcheck.sh 自带 mkdir 锁，就把 service.sh 没锁盖住），也会把 boot-completed.sh
+# 那种「拉起一次性自检」的一次性派生误当常驻（§28 注释第一句本来就是这么分的）。
+$entryAll = ''
+foreach ($f in $shFiles) {
+    if ($f.Name -in @('service.sh', 'post-fs-data.sh')) { $entryAll += $corpus[$f.FullName] + "`n" }
+}
+$spawns = [bool]($entryAll -match $spawnPat)
 # R28 的 ① 管的是"代表模块的常驻入口进程"、② 管的是"常驻进程的内存看护"。有次数上限的派生
 # （例如「等 sys.boot_completed，最多等 N 次就退」这种开机完成等待）不是常驻进程：它最多活几十秒
 # 就自己退了，内存看护对它没有意义，硬塞一段 VmRSS 轮询是凑数。锁照样要——热重启重拉 service.sh
@@ -1193,8 +1200,8 @@ $boundedSpawn = [bool]($shAll -match '-ge\s+\d+\s*\]\s*&&\s*(exit|break)')
 if (-not $spawns) {
     Add-Result 'OK' '未派生常驻进程（纯安装期模块），单实例与资源看护不适用'
 } else {
-    $hasLock = [bool]($shAll -match $lockPat)
-    $hasIdent = [bool]($shAll -match $identPat)
+    $hasLock = [bool]($entryAll -match $lockPat)
+    $hasIdent = [bool]($entryAll -match $identPat)
     if ($hasLock -or $hasIdent) {
         $how = @()
         if ($hasLock) { $how += '目录锁' }
@@ -1345,13 +1352,15 @@ if ($null -eq $selfTest) {
     }
 }
 # 27) dist 包命名检查（R31）
-#     认不出 -v<主>.<次>.<修>.zip 命名的包点名，逼人改名或删掉，不设兼容分支。
+#     认不出 -v<主>.<次>.<修>.zip 或封版名 -<主> 系最终版.zip 的包点名，逼人改名或删掉，不设兼容分支。
+#     封版名：version 字段已允许「<主> 系最终版」（见上文封版名规则），dist 命名必须同一口径，
+#     否则封版包一出就被判 FAIL，两条规则自相矛盾。
 $distDir2 = Join-Path $Root 'dist'
 if (Test-Path -LiteralPath $distDir2) {
     $odd2 = @(Get-ChildItem -LiteralPath $distDir2 -Filter *.zip -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -notmatch '-v\d+\.\d+\.\d+\.zip$' })
+        Where-Object { $_.Name -notmatch '(-v\d+\.\d+\.\d+|-\d+\s*系最终版)\.zip$' })
     if ($odd2.Count -gt 0) {
-        Add-Result 'FAIL' ("dist 里有认不出命名的 zip：" + (($odd2 | Select-Object -First 6 | ForEach-Object { $_.Name }) -join '、') + "；改成 <id>-v<主>.<次>.<修>.zip 或删掉")
+        Add-Result 'FAIL' ("dist 里有认不出命名的 zip：" + (($odd2 | Select-Object -First 6 | ForEach-Object { $_.Name }) -join '、') + "；改成 <id>-v<主>.<次>.<修>.zip 或 <id>-<主> 系最终版.zip，或删掉")
     }
 }
 
@@ -1726,6 +1735,38 @@ if ($rbUsers.Count -gt 0) {
     Add-Result 'FAIL' ('真重启写进了非验收入口（§15）：' + (($rbUsers | Select-Object -First 6) -join '、') + '；真重启只许出现在 tools\accept.ps1，热重启与安装收尾都不碰设备重启')
 } else {
     Add-Result 'OK' '真重启只归验收流程入口：热重启 / 装机 / 检测脚本里没有重启设备的调用'
+}
+
+# 39) 检测链长在模块自己身上（§38）：开机自跑一遍，结论落盘，执行者只读不代跑
+#     判的是"模块自己能不能证明自己"，不是"执行者会不会敲命令"：
+#     入口在、开机钩子里只拉一次、按 boot_id 去重、有界、有结论行、不是常驻巡检。
+$sc = Join-Path $Root 'selfcheck.sh'
+if (-not (Test-Path -LiteralPath $sc)) {
+    Add-Result 'FAIL' '没有 selfcheck.sh：检测链不在模块里，只能靠人在外面一条条敲，人一撤就没检测（§38）'
+} else {
+    $scCode = ((([IO.File]::ReadAllText($sc)) -split "`n") | Where-Object { $_ -notmatch '^\s*#' }) -join "`n"
+    $scIssues = @()
+    $hookHit = $false
+    foreach ($h in @('boot-completed.sh', 'service.sh')) {
+        $hp = Join-Path $Root $h
+        if (Test-Path -LiteralPath $hp) {
+            $hc = ((([IO.File]::ReadAllText($hp)) -split "`n") | Where-Object { $_ -notmatch '^\s*#' }) -join "`n"
+            # 判「真的调用」，不判「提到」：if [ -f "…/selfcheck.sh" ] 这种存在性判断本身含
+            # selfcheck.sh，拿它当证据会让「删掉调用行」的探针失效。
+            if ($hc -match '(?m)^\s*(?:exec\s+)?(?:sh|bash|\.)\s+[^\r\n]*selfcheck\.sh') { $hookHit = $true }
+        }
+    }
+    if (-not $hookHit) { $scIssues += '开机钩子里没有拉 selfcheck.sh，模块启动不会自己跑' }
+    if ($scCode -notmatch 'run/selfcheck') { $scIssues += '结论没落到 <data>/run/selfcheck' }
+    if ($scCode -notmatch '结论\|') { $scIssues += '没有总结论行（结论|OK / 结论|FAIL）' }
+    if ($scCode -notmatch 'boot_id') { $scIssues += '没用 boot_id，证明不了"这次开机跑过"，也没法去重' }
+    if ($scCode -notmatch 'timeout|_TIMEBOX') { $scIssues += '没有单项超时上限，慢项会把开机或自检拖住' }
+    if ($scCode -match 'while\s+true|while\s+:\s*;') { $scIssues += '写成了常驻循环，这就是巡检（§26 / §36 禁）' }
+    if ($scIssues.Count -gt 0) {
+        Add-Result 'FAIL' ('自检链不合规（§38）：' + ($scIssues -join '；'))
+    } else {
+        Add-Result 'OK' '自检链长在模块里：开机钩子拉一次、boot_id 去重、有界、结论落 run/selfcheck.txt'
+    }
 }
 # 28) 输出
 $out | ForEach-Object { Write-Output $_ }

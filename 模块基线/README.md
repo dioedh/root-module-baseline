@@ -13,6 +13,7 @@
 ├─ module.prop                    模块身份：id/name/version/versionCode/author/description
 ├─ uninstall.sh                   卸载时回收文件，别动
 ├─ verify.sh                      效果验收脚本，按「名称|OK|说明」报告结果（每个模块必须改）
+├─ selfcheck.sh                   模块自证：开机自跑一遍检测，结论落 run/selfcheck.txt（执行者只读不代跑，§38）
 ├─ features.md                    功能清单：模块提供哪些功能、由谁保证，check.ps1 拿它对账
 ├─ system/                        要覆盖到 /system 的文件（systemless）
 ├─ zygisk/                        Zygisk 模块文件（不用就留 placeholder）
@@ -31,7 +32,8 @@
 3. 业务脚本直接放模块根目录，Magisk/KSU 会自动执行：
    - `post-fs-data.sh`：开机早期，/data 已挂载，阻塞启动，别放耗时操作
    - `service.sh`：late_start，适合起常驻进程
-   - `boot-completed.sh`：开机完成后再跑
+   - `boot-completed.sh`：开机完成后再跑；同时负责把 `selfcheck.sh` 拉一次（同一开机只跑一次，`boot_id` 去重）
+   - `selfcheck.sh`：模块自证检测，按模块自己规定的顺序跑完、结论落 `<数据目录>/run/selfcheck.txt`，跑完即退、非常驻（规则见 `执行者约束.md` §38）
    - `lib/ratelimit.sh`：目标级令牌桶。同一 host/IP 短窗口内重发才拒绝，跨目标并行不受影响（口径见 `执行者约束.md` §16）。`service.sh` 已自动 source 并在启动时跑一次 `rl_gc`；探测脚本用 `rl_allow <host> <ip>` 判放行，返回 1 就跳过该目标，不要据此判死节点
 4. 要覆盖系统文件就放 `system/` 下对应路径；
 5. 跑 `.\build.ps1`，产物在 `dist\`。
@@ -70,6 +72,7 @@
 | 页面体检 | 有 `webroot/` 时逐条扫页面：禁缩放、`transition: all`、`ease-in`、`scale(0)`、外链资源判失败；缺 `viewport-fit=cover`、用 `100vh`、`:hover` 未包进能力查询、`backdrop-filter`、缺 `-webkit-tap-highlight-color`、`action.sh` 用 `file://` 判警告 |
 | verify.sh | 缺文件、或一条符合 `名称\|OK\|说明` 格式的行都没有即失败；仍是骨架模板只给警告 |
 | features.md | 标记为 `verify` 的功能，必须在 `verify.sh` 里有同名检查项，否则失败；整份缺失只给警告 |
+| 自检链（§38） | 缺 `selfcheck.sh`、开机钩子（`boot-completed.sh` / `service.sh`）里没有真实调用行、结论没落 `run/selfcheck`、没有 `结论\|` 行、没用 `boot_id` 去重、没有单项超时、写成常驻循环，任一即失败；判的是「调用」不判「提到」，见 `check.ps1` 第 39 段 |
 | 规范铁律对账 | `发布规范.md` 的「铁律」表必须存在、编号从 R01 连续、条数与标题声明一致；「谁保证」只许 机器 / 机器+人 / 只能人守；标「机器」的必须在判据脚本里真找得到，见 `check.ps1` 第 20 段 |
 | 双栈对账 | 专门处理流量的模块必须 IPv4 与 IPv6 成对：只接管一边判失败；上游/设备确实不支持 v6 时须显式关闭或声明（`仅 IPv4` / `不支持 IPv6` 一类），沉默不处理同样判失败；不承载流量的模块整条不适用，见 `check.ps1` 第 25 段 |
 | 单一真源对账 | 索引里不许复述套件号（出现 `# suite 数字` 即失败）、仓库根 `.md` 必须进 `大纲.md`、目录不许同名套层、`CHANGELOG.md` 日期严格倒序（同一天不许两段）且单行不超 300 字符；仓库目录里出现临时产物命名（`.tmp_*`/`*.bak`/`*.orig`/`*~`）或未跟踪未忽略的散落物即失败；`tools\*.ps1` 里出现 2 秒以上的 `Start-Sleep`（空等周期）即失败；模块 `tools\check.ps1` 的 `# suite` 落后于骨架即警告，提示用 `tools\sync-to-module.ps1` 同步；`versionCode` 距 `.upload-baseline` 满 5 个即提醒上传仓库，无基线时提示跑 `tools\mark-uploaded.ps1`；本次检查还有未清 FAIL 时闸门压下提醒、不催上传 |

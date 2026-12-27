@@ -78,6 +78,14 @@ $probes = @(
             param($mod)
             Add-Content -LiteralPath (Join-Path $mod 'service.sh') -Value 'echo x > /data/adb/othermod/run/x.log' -Encoding utf8
         } },
+    @{ Name = '自检链没被开机拉起'; Expect = '自检链不合规'; Setup = {
+            param($mod)
+            # 把开机钩子里的自检拉起整行删掉：模拟「检测只靠人在外面敲」
+            $bp = Join-Path $mod 'boot-completed.sh'
+            $txt = [IO.File]::ReadAllText($bp)
+            $txt = [regex]::Replace($txt, '(?m)^\s*sh .*selfcheck\.sh.*\r?\n', '')
+            [IO.File]::WriteAllText($bp, $txt, (New-Object Text.UTF8Encoding($false)))
+        } },
     @{ Name = '真重启只归验收流程'; Expect = '真重启写进了非验收入口'; Setup = {
             param($mod)
             New-Item -ItemType Directory -Force -Path (Join-Path $mod 'tools') > $null

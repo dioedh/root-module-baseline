@@ -47,6 +47,15 @@ _UP=$(cut -d. -f1 /proc/uptime 2>/dev/null)
 
 # 你的逻辑写在下面。默认什么都不做。
 
+# ---- 自检链：模块自己跑一遍检测，结论落 run/selfcheck.txt（§38）----
+# 只在这里拉一次：Magisk 下由 service.sh 等开机完成后调本脚本，KSU / APatch 走原生
+# boot-completed.d，两条路都经过这里。selfcheck.sh 自己按 boot_id 去重，重拉不会跑两遍。
+# 放后台：自检再慢也不挡开机完成，更不挡模块业务；执行者只读结论，不代跑。
+if [ -f "$MODDIR/selfcheck.sh" ]; then
+  sh "$MODDIR/selfcheck.sh" >/dev/null 2>&1 &
+fi
+# ---- 自检链结束 ----
+
 # ---- 动态检测：退出打点（整段可删）----
 # $? 是上面最后一条命令的退出码。默认模板里上面没有业务命令，
 # 记到的其实是打点自身的结果；把逻辑写进来之后它才代表你的退出码。
