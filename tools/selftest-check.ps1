@@ -308,6 +308,13 @@ $probes = @(
                 $cur = [IO.File]::ReadAllText($rd)
                 [IO.File]::WriteAllText($rd, $cur + "`n| 探针 | 静态判据 ``# suite: 999`` |`n", (New-Object Text.UTF8Encoding($false)))
             }
+        } },
+    @{ Name = '版本号后缀版数与 versionCode 不等'; Expect = '历史版本数只能等于'; Setup = {
+            param($mod)
+            # 版本号后的 (N) 是 versionCode 的显示位：故意写 (998) 而 versionCode=999，判据必须点名。
+            $mp = Join-Path $mod 'module.prop'
+            $lines = @('id=probe', 'name=Probe', 'version=v9.9 (998)', 'versionCode=999', 'author=probe', 'description=standalone')
+            [IO.File]::WriteAllText($mp, ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding($false)))
         } }
 )
 

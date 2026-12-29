@@ -60,6 +60,7 @@
 | module.prop 字段 | id/name/version/versionCode/author/description 缺一即失败 |
 | id 格式 | 必须 `^[a-z][a-z0-9._-]*$` |
 | version 分段 | 除最高位外每段只能一位数字，超 9 向高位进（最高位例外：9.9.9 → 10.0.0） |
+| version 后缀 | `version` 写成 `1.0.0 (N)`，`N` 必须等于 `versionCode`（＝历史验收过的版本数），不等直接失败、不带后缀只告警；包名 `<id>-v1.0.0 (N).zip` 同步对账 |
 | 安装器 | `update-binary`、`updater-script` 必须存在 |
 | customize.sh | 末尾必须挂 `common/functions.sh` |
 | 换行符 | 任何 `.sh` 出现 CRLF 直接失败（Windows 最常见的坑） |

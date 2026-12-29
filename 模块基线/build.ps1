@@ -28,8 +28,11 @@ foreach ($l in $lines) {
     if ($l -match '^\s*([A-Za-z0-9_.-]+)\s*=(.*)$') { $prop[$Matches[1]] = $Matches[2].Trim() }
 }
 $id = $prop['id']
-$ver = $prop['version']
+# 版本号后的 (N) 是历史版本数（= versionCode）的展示位：进位、算包名都只用裸版本，
+# 后缀在写回 module.prop 与出包时按新的 versionCode 补，旧格式（不带后缀）也能直接接。
+$ver = ($prop['version'] -replace '\s*\(\d+\)\s*$', '').Trim()
 $code = [int]$prop['versionCode']
+
 
 # ---- 3. 版本递增（除最高位外每段一位，超 9 进位；versionCode +1）----
 # 骨架模板自己（不在 modules\ 下）绝不写回版本：否则 clone 出来打一次包，
@@ -55,7 +58,7 @@ if ($doBump) {
     $code = $code + 1
 
     $newLines = foreach ($l in $lines) {
-        if ($l -match '^\s*version\s*=') { "version=$ver" }
+        if ($l -match '^\s*version\s*=') { "version=$ver ($code)" }
         elseif ($l -match '^\s*versionCode\s*=') { "versionCode=$code" }
         else { $l }
     }
@@ -76,7 +79,7 @@ if (-not (Test-Path -LiteralPath $DistDir)) { New-Item -ItemType Directory -Path
 # module.prop 里写 1.2.3 还是 v1.2.3 都归一到同一个名字，否则清单少写一个 v，
 # 打出来的包立刻被自己的检查判 FAIL，等于一条规则把另一条堵死。
 $bareVer = $ver -replace '^v', ''
-$zipPath = Join-Path $DistDir ("{0}-v{1}.zip" -f $id, $bareVer)
+$zipPath = Join-Path $DistDir ("{0}-v{1} ({2}).zip" -f $id, $bareVer, $code)
 if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
 
 # 排除按"规则"来，不靠文件名清单：清单法漏一个名字，那个文件就会跟着包上手机。
