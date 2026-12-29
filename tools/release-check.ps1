@@ -98,7 +98,9 @@ foreach ($l in (Get-Content -LiteralPath $propPath -Encoding UTF8)) {
 $modId  = $prop['id']
 $modVer = $prop['version']
 $modCode = $prop['versionCode']
-$bareVer = if ($modVer) { $modVer -replace '^v', '' } else { '' }
+# 版本号后的 (N) 是历史版本数（= versionCode）的展示后缀，版本比较一律取裸版本：
+# update.json、README、build-info、包名都以裸版本为准，剥离逻辑只写在这里一处。
+$bareVer = if ($modVer) { ($modVer -replace '^v', '') -replace '\s*\(\d+\)\s*$', '' } else { '' }
 
 if ([string]::IsNullOrWhiteSpace($modId) -or [string]::IsNullOrWhiteSpace($bareVer) -or [string]::IsNullOrWhiteSpace($modCode)) {
     Write-Output '[FAIL] module.prop 缺 id / version / versionCode，无法发布'
@@ -210,11 +212,14 @@ if (-not (Test-Path -LiteralPath $distDir) -and $script:RepoRoot -ne $Module) {
     # 独立模块仓库：dist 在仓库根
     $distDir = Join-Path $script:RepoRoot 'dist'
 }
-$expectNames = @("$modId-v$bareVer.zip")
+$expectNames = @("$modId-v$bareVer ($modCode).zip", "$modId-v$bareVer.zip")
 # 但包名不能死认 id 拼法：模块一直出的是 Printx_Rubbish-v<版本>.zip（id 是 printx_rubbish，
 # 大小写/下划线都不同），而发布规范只要求"资产名与包文件名对得上"，历史资产也一直是这个名字。
 # 死认 id 拼法会把这种合规包判成"没有匹配版本"。这里按 <任意前缀>-v<本版>.zip 认。
-$expectPat = '-v' + [regex]::Escape($bareVer) + '\.zip$'
+$expectPat = '(?:-v' + [regex]::Escape($bareVer) + '(\s*\(\d+\))?(?:-' + [regex]::Escape("$modCode") + ')?|-(' + [regex]::Escape($bareVer) + ')(\s*\(\d+\))?-' + [regex]::Escape("$modCode") + ')\.zip$'
+# 上面同时认两种合规包名：发布资产名 <前缀>-v<本版>.zip，以及 build.ps1 实际的构建产物
+# <前缀>-<本版>-<versionCode>.zip。后者是 check.ps1 唯一接受的名字（无 versionCode 的 zip 会被它判 FAIL），
+# 只认前者会让"刚出完包"的仓库必然报 FAIL，与 check 口径打架。
 $zips = @()
 if (Test-Path -LiteralPath $distDir) {
     $zips = @(Get-ChildItem -LiteralPath $distDir -Filter *.zip -File | Where-Object { $_.Name -notlike '*.sha256' })
@@ -367,7 +372,7 @@ if ($targetZip) {
             }
             if ($biTxt) {
                 $biId = if ($biTxt -match '(?im)^\s*id\s*[:=]\s*(\S+)') { $Matches[1] } else { '' }
-                $biVer = if ($biTxt -match '(?im)^\s*(version|版本)\s*[:=]\s*(\S+)') { $Matches[2] } else { '' }
+                $biVer = if ($biTxt -match '(?im)^\s*(version|版本)\s*[:=]\s*(.+?)\s*$') { $Matches[2] } else { '' }
                 $bad = @()
                 if ($biId -and $biId -ne $modId) { $bad += "id=$biId（应为 $modId）" }
                 if ($biVer -and ($biVer -replace '^v','') -ne $bareVer) { $bad += "version=$biVer（应为 $modVer）" }
