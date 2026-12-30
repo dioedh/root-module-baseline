@@ -109,26 +109,20 @@ if ([string]::IsNullOrWhiteSpace($modId) -or [string]::IsNullOrWhiteSpace($bareV
 }
 Add-Result 'OK' "身份: $modId  $modVer  versionCode $modCode"
 
-# ---- 2. update.json 与 module.prop 一致性 ----
-# 历史上这里漂移过：包升了版本，update.json 没跟，用户端永远收不到更新。
-# 这里只比 version/versionCode/zipUrl；sha256 与包大小要等包定位后再核，见第 5 段。
+# ---- 2. update.json 与 module.prop 的一致性（只剩 versionCode） ----
+# 2026-12-31 删掉整条版本号判据后，这里只保留 user 明确要留的一条：
+# versionCode 必须一致——它是模块管理器判断「要不要更新」的唯一依据，漂了用户端就永远收不到更新。
+# version 字符串怎么写、zipUrl 里带不带版本号，属于版本号写法，机器不再校验（口头要求）。
 $ujPath = Join-Path $Module 'update.json'
 $uj = $null
 if (Test-Path -LiteralPath $ujPath) {
     try {
         $uj = Get-Content -LiteralPath $ujPath -Raw -Encoding UTF8 | ConvertFrom-Json
-        $ujVer = "$($uj.version)" -replace '^v', ''
         $ujCode = "$($uj.versionCode)"
-        $issues = @()
-        if ($ujVer -ne $bareVer) { $issues += "version 不一致（update.json=$ujVer / module.prop=$bareVer）" }
-        if ($ujCode -ne "$modCode") { $issues += "versionCode 不一致（update.json=$ujCode / module.prop=$modCode）" }
-        if ($uj.PSObject.Properties.Name -contains 'zipUrl' -and $uj.zipUrl) {
-            if ($uj.zipUrl -notmatch [regex]::Escape($bareVer)) { $issues += "zipUrl 里不含当前版本 $bareVer" }
-        }
-        if ($issues.Count -eq 0) {
-            Add-Result 'OK' 'update.json 与 module.prop 版本一致'
+        if ($ujCode -eq "$modCode") {
+            Add-Result 'OK' "update.json 的 versionCode 与 module.prop 一致: $modCode"
         } else {
-            foreach ($i in $issues) { Add-Result 'FAIL' "update.json: $i" }
+            Add-Result 'FAIL' "update.json: versionCode 不一致（update.json=$ujCode / module.prop=$modCode）"
         }
     } catch {
         Add-Result 'FAIL' "update.json 解析失败: $($_.Exception.Message)"
@@ -138,7 +132,7 @@ if (Test-Path -LiteralPath $ujPath) {
     Add-Result 'OK' '无 update.json（不走在线更新，跳过一致性检查）'
 }
 
-# ---- 3. 主页文案不含版本号 + 首屏长度 ----
+# ---- 3. 主页首屏长度 ----
 $readmePath = Join-Path $Module 'README.md'
 if (-not (Test-Path -LiteralPath $readmePath) -and $script:RepoRoot -ne $Module) {
     # 独立模块仓库：README 在仓库根，源码在 build\
@@ -146,18 +140,6 @@ if (-not (Test-Path -LiteralPath $readmePath) -and $script:RepoRoot -ne $Module)
 }
 if (Test-Path -LiteralPath $readmePath) {
     $readmeTxt = Get-Content -LiteralPath $readmePath -Raw -Encoding UTF8
-    # 单段版本（v3）在正文里和普通数字分不开，"支持 3 个入口"会被判成写了版本号，
-    # 所以只有多段版本才比对。
-    if ($bareVer -match '\.') {
-        $verPattern = '(?<![\d.])' + [regex]::Escape($bareVer) + '(?![\d.])'
-        if ($readmeTxt -match $verPattern) {
-            $lineNo = 0; $i = 0
-            foreach ($line in ($readmeTxt -split "`n")) { $i++; if ($line -match $verPattern) { $lineNo = $i; break } }
-            Add-Result 'FAIL' "README 出现版本号 $bareVer（第 $lineNo 行），主页只写功能不写版本"
-        } else {
-            Add-Result 'OK' 'README 未含版本号'
-        }
-    }
 
     # 首屏 = 第一个二级标题之前的正文。模块管理器卡片只显示开头几行，
     # 首屏写长了后面全被截断，等于没写。阈值放宽到 8 行，只提示不判死。
@@ -205,39 +187,28 @@ if (-not (Test-Path -LiteralPath $featPath)) {
 }
 
 # ---- 4. 发布用的包 ----
-# build.ps1 统一产出 <id>-v<版本>.zip，与 check.ps1 第 27 段一致。
-# 不再认不带 v 的旧名字：旧名字现在会被 check 判 FAIL，这里再认它等于两套口径并存。
+# 2026-12-31 删掉版本号/包名判据后，这里不再按名字匹配「本版包」——包名、资产名怎么写只作口头要求。
+# 改为取 dist 里最新的那个 zip（按 LastWriteTime）作为「发布用包」，供下面核 sha256 / update.json / 包体；
+# 有多个候选时只 WARN 提示，让人自己确认是不是刚出的那个，绝不 FAIL（不认名字就不会误判）。
 $distDir = Join-Path $Module 'dist'
 if (-not (Test-Path -LiteralPath $distDir) -and $script:RepoRoot -ne $Module) {
     # 独立模块仓库：dist 在仓库根
     $distDir = Join-Path $script:RepoRoot 'dist'
 }
-$expectNames = @("$modId-v$bareVer ($modCode).zip", "$modId-v$bareVer.zip")
-# 但包名不能死认 id 拼法：模块一直出的是 Printx_Rubbish-v<版本>.zip（id 是 printx_rubbish，
-# 大小写/下划线都不同），而发布规范只要求"资产名与包文件名对得上"，历史资产也一直是这个名字。
-# 死认 id 拼法会把这种合规包判成"没有匹配版本"。这里按 <任意前缀>-v<本版>.zip 认。
-$expectPat = '(?:-v' + [regex]::Escape($bareVer) + '(\s*\(\d+\))?(?:-' + [regex]::Escape("$modCode") + ')?|-(' + [regex]::Escape($bareVer) + ')(\s*\(\d+\))?-' + [regex]::Escape("$modCode") + ')\.zip$'
-# 上面同时认两种合规包名：发布资产名 <前缀>-v<本版>.zip，以及 build.ps1 实际的构建产物
-# <前缀>-<本版>-<versionCode>.zip。后者是 check.ps1 唯一接受的名字（无 versionCode 的 zip 会被它判 FAIL），
-# 只认前者会让"刚出完包"的仓库必然报 FAIL，与 check 口径打架。
 $zips = @()
 if (Test-Path -LiteralPath $distDir) {
-    $zips = @(Get-ChildItem -LiteralPath $distDir -Filter *.zip -File | Where-Object { $_.Name -notlike '*.sha256' })
+    $zips = @(Get-ChildItem -LiteralPath $distDir -Filter *.zip -File | Where-Object { $_.Name -notlike '*.sha256' } | Sort-Object LastWriteTime -Descending)
 }
 
 $targetZip = $null
 if ($zips.Count -eq 0) {
-    Add-Result 'WARN' ("dist 下没有安装包，先跑 build.ps1（期望产物 " + ($expectNames -join ' 或 ') + '）')
+    Add-Result 'WARN' 'dist 下没有安装包，先跑 build.ps1'
 } else {
-    $hit = @($zips | Where-Object { $_.Name -match $expectPat })
-    if ($hit.Count -eq 1) {
-        $targetZip = $hit[0]
-        $kb = [math]::Round($targetZip.Length / 1KB, 1)
-        Add-Result 'OK' "安装包: $($targetZip.Name)  $kb KB"
-    } elseif ($hit.Count -gt 1) {
-        Add-Result 'FAIL' ("dist 里同时存在 " + (($hit | ForEach-Object { $_.Name }) -join '、') + '，版本口径混乱')
-    } else {
-        Add-Result 'FAIL' ("dist 里没有与当前版本匹配的 " + ($expectNames -join ' 或 ') + "（现有: " + (($zips | ForEach-Object { $_.Name }) -join ', ') + '）')
+    $targetZip = $zips[0]
+    $kb = [math]::Round($targetZip.Length / 1KB, 1)
+    Add-Result 'OK' "安装包（按修改时间取最新）: $($targetZip.Name)  $kb KB"
+    if ($zips.Count -gt 1) {
+        Add-Result 'WARN' ("dist 里还有 " + ($zips.Count - 1) + " 个更旧的包，确认最新这个就是要发的：" + (($zips | Select-Object -First 4 | ForEach-Object { $_.Name }) -join '、'))
     }
 }
 
@@ -371,15 +342,14 @@ if ($targetZip) {
                 Add-Result 'WARN' "读不到 build-info.txt 内容: $($_.Exception.Message)"
             }
             if ($biTxt) {
+                # 只对 id：版本号判据已删（2026-12-31），build-info 的 version 写什么由人看。
                 $biId = if ($biTxt -match '(?im)^\s*id\s*[:=]\s*(\S+)') { $Matches[1] } else { '' }
-                $biVer = if ($biTxt -match '(?im)^\s*(version|版本)\s*[:=]\s*(.+?)\s*$') { $Matches[2] } else { '' }
                 $bad = @()
                 if ($biId -and $biId -ne $modId) { $bad += "id=$biId（应为 $modId）" }
-                if ($biVer -and ($biVer -replace '^v','') -ne $bareVer) { $bad += "version=$biVer（应为 $modVer）" }
                 if ($bad.Count -gt 0) {
                     Add-Result 'FAIL' ('build-info.txt 与 module.prop 不一致: ' + ($bad -join '; '))
                 } else {
-                    Add-Result 'OK' 'build-info.txt 与 module.prop 一致'
+                    Add-Result 'OK' 'build-info.txt 的 id 与 module.prop 一致'
                 }
             }
         }

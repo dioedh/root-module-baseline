@@ -317,15 +317,32 @@ foreach ($t in $targets) {
 
     Say "[编译] $($t.Name)（$($t.Kind)）"
     try {
-        $proc = Start-Process -FilePath $psExe -ArgumentList $buildArgs -WorkingDirectory $t.Dir `
-            -RedirectStandardOutput $outFile -RedirectStandardError $errFile -PassThru -NoNewWindow
+        # 用 .NET Process 原生 API，不用 Start-Process -PassThru：后者在 5.1 + -NoNewWindow
+        # + 重定向输出时，子进程退出后 $proc.ExitCode 会是 null（HasExited=True 但读不到码），
+        # 于是一次成功构建被当成 fail（2026-12-27 实测：stdout 已打出 [完成] …zip，exit 仍为 null）。
+        # 同时显式按 UTF-8 收输出，不再让中文判据在 5.1 的 ANSI 读法下变成乱码。
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $psExe
+        $psi.Arguments = (($buildArgs | ForEach-Object { if ("$_" -match '\s') { '"' + $_ + '"' } else { "$_" } }) -join ' ')
+        $psi.WorkingDirectory = $t.Dir
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+        $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        $outTask = $proc.StandardOutput.ReadToEndAsync()
+        $errTask = $proc.StandardError.ReadToEndAsync()
         if (-not $proc.WaitForExit($TimeoutSec * 1000)) {
             $timeoutHit = $true
             try { $proc.Kill() } catch { }
             Say "[超时] $($t.Name)：超过 $TimeoutSec 秒，已终止"
         } else {
+            $proc.WaitForExit()
             $exit = $proc.ExitCode
         }
+        [IO.File]::WriteAllText($outFile, $(if ($outTask) { $outTask.Result } else { '' }), (New-Object Text.UTF8Encoding($false)))
+        [IO.File]::WriteAllText($errFile, $(if ($errTask) { $errTask.Result } else { '' }), (New-Object Text.UTF8Encoding($false)))
     } catch {
         [Console]::Error.WriteLine("启动失败: " + $_.Exception.Message)
         $exit = 1
@@ -333,9 +350,9 @@ foreach ($t in $targets) {
 
     $secs = [math]::Round(((Get-Date) - $t0).TotalSeconds, 1)
     $outLines = @()
-    if (Test-Path -LiteralPath $outFile) { $outLines = @(Get-Content -LiteralPath $outFile) }
+    if (Test-Path -LiteralPath $outFile) { $outLines = @(([IO.File]::ReadAllText($outFile, [Text.Encoding]::UTF8)) -split "`r?`n") }
     $errLines = @()
-    if (Test-Path -LiteralPath $errFile) { $errLines = @(Get-Content -LiteralPath $errFile) }
+    if (Test-Path -LiteralPath $errFile) { $errLines = @(([IO.File]::ReadAllText($errFile, [Text.Encoding]::UTF8)) -split "`r?`n") }
     $allLines = @($outLines) + @($errLines)
 
     $failLines = @($allLines | Where-Object { $_ -match '\[\s*FAIL\s*\]|\[失败\]|\[错误\]|throw|异常|缺少|未通过' } | Select-Object -First 20)

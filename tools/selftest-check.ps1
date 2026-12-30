@@ -309,12 +309,30 @@ $probes = @(
                 [IO.File]::WriteAllText($rd, $cur + "`n| 探针 | 静态判据 ``# suite: 999`` |`n", (New-Object Text.UTF8Encoding($false)))
             }
         } },
-    @{ Name = '版本号后缀版数与 versionCode 不等'; Expect = '历史版本数只能等于'; Setup = {
+    @{ Name = '版本号写法不再被判红（分段规则已删）'; ExpectNot = '除最高位外'; Setup = {
             param($mod)
-            # 版本号后的 (N) 是 versionCode 的显示位：故意写 (998) 而 versionCode=999，判据必须点名。
+            # 2026-12-31 删掉整条版本号判据：分段怎么写、封版名/语义后缀怎么放，只作口头要求，机器必须放行。
+            $mp = Join-Path $mod 'module.prop'
+            $lines = @('id=probe', 'name=Probe', 'version=9.9.9.9.9 内部重构版', 'versionCode=999', 'author=probe', 'description=standalone')
+            [IO.File]::WriteAllText($mp, ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding($false)))
+        } },
+    @{ Name = '(N) 与 versionCode 不等不再被判红'; ExpectNot = '历史版本数只能等于'; Setup = {
+            param($mod)
+            # 括号里的 (N) 只是展示位，判据已删：写成 (998) 而 versionCode=999 也必须放行。
             $mp = Join-Path $mod 'module.prop'
             $lines = @('id=probe', 'name=Probe', 'version=v9.9 (998)', 'versionCode=999', 'author=probe', 'description=standalone')
             [IO.File]::WriteAllText($mp, ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding($false)))
+        } },
+    @{ Name = 'dist 包名形状与后缀不再被判红'; ExpectNot = '包名后缀'; Setup = {
+            param($mod)
+            # 包名/资产名怎么写、后缀对应哪一版，判据已删（GitHub 还会把资产名归一化成 ASCII）：机器必须放行。
+            $mp = Join-Path $mod 'module.prop'
+            $lines = @('id=probe', 'name=Probe', 'version=v9.9.9 (999)', 'versionCode=999', 'author=probe', 'description=standalone')
+            [IO.File]::WriteAllText($mp, ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding($false)))
+            $dd = Join-Path $mod 'dist'
+            New-Item -ItemType Directory -Force -Path $dd > $null
+            Set-Content -LiteralPath (Join-Path $dd 'probe-v9.9.9 (998).zip') -Value 'probe' -Encoding utf8
+            Set-Content -LiteralPath (Join-Path $dd '随便起个名字 (997).zip') -Value 'probe' -Encoding utf8
         } }
 )
 

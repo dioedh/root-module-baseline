@@ -222,17 +222,19 @@ $t3.Stop()
 Stage '重启' 'OK' ("真重启完成，uptime {0}s → {1}s，等待 {2}s" -f [math]::Round($upBefore, 0), [math]::Round($upAfter, 0), [math]::Round($t3.Elapsed.TotalSeconds, 1))
 
 # 开机完成不等于链路连稳：刚起来的几十秒里 adb 还会掉线重连（USB 重新枚举、无线 adb 重鉴权）。
-# 连着三次设备侧命令都通才进检测，否则 verify 的第一条命令就撞在 device not found 上，
-# 把"设备没连稳"记成"功能失败"——假失败比不测更误导人。
+# 要求「连续 8 次、间隔 1 秒」全都通（≈8 秒稳态）才进检测。
+# 只连三次不够：实测真重启后 27s 能连续三次 echo ok，紧接着整个设备就从 adb devices 里消失，
+# verify 第一条命令就撞 device not found / 没有在线设备，把"没连稳"记成"功能失败"——假失败比不测更误导人。
+$need = 8
 $ready = 0
 $readyWatch = [Diagnostics.Stopwatch]::StartNew()
 while ($readyWatch.Elapsed.TotalSeconds -lt $StallSeconds) {
     if (((Dev 'echo ok') -join '').Trim() -eq 'ok') { $ready++ } else { $ready = 0 }
-    if ($ready -ge 3) { break }
-    Start-Sleep -Milliseconds 500
+    if ($ready -ge $need) { break }
+    Start-Sleep -Milliseconds 1000
 }
-if ($ready -ge 3) {
-    Stage '回线' 'OK' ("设备侧命令连稳（{0} 次探测通过，等待 {1}s）" -f $ready, [math]::Round($readyWatch.Elapsed.TotalSeconds, 1))
+if ($ready -ge $need) {
+    Stage '回线' 'OK' ("设备侧命令连稳（连续 {0} 次、间隔 1s 全通过，等待 {1}s）" -f $ready, [math]::Round($readyWatch.Elapsed.TotalSeconds, 1))
 } else {
     # 掉线就是掉线：这时硬调 verify 只会把"设备没连上"记成"功能失败"，假失败比不测更误导。
     # 直接停在这里、不给结论（退出码 2），让人重启 adb 服务端再重跑一遍。
